@@ -539,6 +539,25 @@
       }
       .dialog details.advanced summary { font-weight: 600; color: var(--fg); }
       .dialog details.advanced[open] summary { margin-bottom: 8px; }
+
+      /* ---- destructive confirmation dialog ---- */
+      .confirm {
+        width: min(440px, 100%);
+        padding: 20px;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        box-shadow: 0 18px 48px rgba(0, 0, 0, .22);
+      }
+      .confirm h2 { margin: 0 0 8px; font-size: 15px; font-weight: 650; }
+      .confirm p { margin: 0; color: var(--muted); font-size: 13px; }
+      .confirm-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-top: 18px;
+      }
+      .confirm-actions .danger { border-color: var(--danger); color: var(--danger); }
     </style>
   </head>
   <body>
@@ -697,6 +716,27 @@
             </div>
           </div>
         </section>
+      </div>
+    </div>
+
+    <div class="overlay" id="confirmDisable" hidden>
+      <div
+        class="confirm"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="confirmDisableTitle"
+      >
+        <h2 id="confirmDisableTitle">Turn off cloud sync?</h2>
+        <p>
+          Cloud sync settings and stored credentials (Endpoint, Bucket, Access Key, Secret Key)
+          on this device will be deleted. You will need to enter them again to re-enable sync.
+          Local books and vocabulary are kept, remote files are not deleted, and other devices
+          are unaffected.
+        </p>
+        <div class="confirm-actions">
+          <button id="confirmDisableCancel">Cancel</button>
+          <button id="confirmDisableOk" class="danger">Turn off and delete</button>
+        </div>
       </div>
     </div>
 

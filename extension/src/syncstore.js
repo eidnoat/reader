@@ -35,6 +35,25 @@ export async function saveSettings(settings) {
   await chrome.storage.local.set({ [SETTINGS_KEY]: settings });
 }
 
+/** Removes the whole sync configuration, including the stored secret key. */
+export async function clearSettings() {
+  await chrome.storage.local.remove(SETTINGS_KEY);
+}
+
+/**
+ * Required fields for an active S3 configuration.
+ *
+ * Bucket is excluded: an empty one means the default (`effective_s3_bucket`).
+ */
+export function isSettingsComplete(settings) {
+  if (!settings) return false;
+  return Boolean(
+    String(settings.endpoint || "").trim() &&
+      String(settings.accessKey || "").trim() &&
+      String(settings.secretKey || "").trim(),
+  );
+}
+
 function clientFor(settings) {
   return new S3Client({
     endpoint: settings.endpoint,
@@ -63,7 +82,7 @@ const statePath = (bookId) => `books/${bookId}/state.json`;
  */
 export async function describeActiveTarget(settings = null) {
   const config = settings || (await loadSettings());
-  if (!config || !config.enabled) return null;
+  if (!config || !config.enabled || !isSettingsComplete(config)) return null;
   return {
     endpoint: config.endpoint || "",
     bucket: config.bucket || "",
@@ -167,7 +186,7 @@ export async function syncAll(store, settings = null) {
   // captured copy: a pass that began before a settings change must not keep
   // writing to the previous bucket.
   const config = settings || (await loadSettings());
-  if (!config || !config.enabled) {
+  if (!config || !config.enabled || !isSettingsComplete(config)) {
     return { skipped: true, reason: "sync disabled" };
   }
 

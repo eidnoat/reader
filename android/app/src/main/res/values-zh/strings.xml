@@ -287,6 +287,14 @@
     <string name="sync_backend_title">云同步后端</string>
     <string name="sync_active_backend_fmt">当前生效：%1$s</string>
     <string name="sync_inactive_backend_fmt">已关闭（%1$s）</string>
+    <string name="sync_status_off">已关闭</string>
+    <string name="sync_disable_confirm_title">关闭云同步？</string>
+    <string name="sync_disable_confirm_body">将删除本设备保存的云同步配置和凭据（Endpoint、Bucket、Access Key、Secret Key 等）。重新开启时需要完整重新输入这些信息。本地书籍和单词本不会被删除，远端存储中已有的文件也不会被删除，其他设备不受影响。</string>
+    <string name="sync_disable_confirm_action">关闭并删除</string>
+    <string name="sync_disabled">云同步已关闭，已删除保存的配置。</string>
+    <string name="sync_label_turn_off">关闭</string>
+    <string name="sync_saved_sync_failed_fmt">已保存，但同步失败：%1$s</string>
+    <string name="settings_cloud_sync_off">云同步未开启</string>
     <string name="sync_enable_cloud">启用云同步</string>
     <string name="vocab_entry_deleted">已移除该单词</string>
     <string name="vocab_collect_this_word">收藏这个单词</string>

@@ -1046,6 +1046,13 @@ impl Storage {
         Ok(())
     }
 
+    pub fn delete_sync_kv(&self, key: &str) -> ReaderResult<()> {
+        let conn = self.lock()?;
+        conn.execute("DELETE FROM sync_kv WHERE key = ?1", params![key])
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
     pub fn get_shelf_state(&self) -> ReaderResult<ShelfState> {
         const SHELF_STATE_KEY: &str = "shelf.state";
         let Some(raw) = self.get_sync_kv(SHELF_STATE_KEY)? else {

@@ -8,7 +8,15 @@
  * `host_permissions`.
  */
 
-import { syncAll, loadSettings, saveSettings, verifySettings, describeActiveTarget } from "./syncstore.js";
+import {
+  syncAll,
+  loadSettings,
+  saveSettings,
+  clearSettings,
+  isSettingsComplete,
+  verifySettings,
+  describeActiveTarget,
+} from "./syncstore.js";
 
 /**
  * The dictionary modules are classic scripts that publish onto `self`, which in
@@ -378,6 +386,8 @@ const syncStore = {
 let syncInFlight = null;
 /** Set when a pass is requested while another is running. */
 let syncAgainRequested = false;
+/** Incremented when the configuration is cleared so an in-flight pass cannot write back a result. */
+let syncEpoch = 0;
 
 /**
  * Runs a full sync, coalescing concurrent requests.
@@ -392,12 +402,18 @@ async function runSync() {
     syncAgainRequested = true;
     return syncInFlight;
   }
+  const epoch = syncEpoch;
   syncInFlight = (async () => {
     let result;
     do {
       syncAgainRequested = false;
       try {
         result = await syncAll(syncStore);
+        if (epoch !== syncEpoch) {
+          // Sync was turned off while this pass was running; keep its outcome
+          // from resurrecting the last-sync line for a configuration that is gone.
+          return { skipped: true, reason: "sync cleared" };
+        }
         lastSyncResult = { ...result, at: Date.now() };
         // Push the merged vocabulary to every open tab. Without this a source
         // pulled from a phone only appeared after a manual page reload, which
@@ -600,11 +616,21 @@ const HANDLERS = {
   "vocab:title": (msg) => stableTitle(msg.identity, msg.title),
   "vocab:status": () => ({ dictionaryReady: dictionaryReady() }),
   "vocab:syncNow": () => runSync(),
-  "vocab:syncStatus": async () => ({
-    last: lastSyncResult,
-    settings: await loadSettings(),
-    active: await describeActiveTarget(),
-  }),
+  "vocab:syncStatus": async () => {
+    // Only two states exist: active (saved + complete + enabled) or off (no
+    // config). Drop legacy disabled/incomplete records so they cannot linger.
+    let settings = await loadSettings();
+    if (settings && (!settings.enabled || !isSettingsComplete(settings))) {
+      await clearSettings();
+      settings = null;
+      lastSyncResult = null;
+    }
+    return {
+      last: lastSyncResult,
+      settings,
+      active: await describeActiveTarget(settings),
+    };
+  },
   // No dynamic `import()` here: it is disallowed in a service worker global
   // scope (w3c/ServiceWorker#1356), which is why saving sync settings threw
   // "import() is disallowed on ServiceWorkerGlobalScope".
@@ -614,7 +640,8 @@ const HANDLERS = {
   "vocab:saveSyncSettings": async (msg) => {
     const settings = msg.settings || {};
     if (!settings.enabled) {
-      await saveSettings(settings);
+      await clearSettings();
+      lastSyncResult = null;
       return { saved: true, verified: false };
     }
     const check = await verifySettings(settings);
@@ -637,6 +664,17 @@ const HANDLERS = {
       switched: Boolean(previousBucket) && previousBucket !== settings.bucket,
       active: await describeActiveTarget(),
     };
+  },
+  // Turning sync off deletes the configuration and the stored secret key.
+  "vocab:clearSyncSettings": async () => {
+    if (debounceTimer) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
+    syncEpoch += 1;
+    await clearSettings();
+    lastSyncResult = null;
+    return { cleared: true };
   },
 };
 

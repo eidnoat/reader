@@ -546,7 +546,13 @@ settingsModal.addEventListener("click", (event) => {
   if (event.target === settingsModal) closeSettings();
 });
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !settingsModal.hidden) closeSettings();
+  if (event.key !== "Escape") return;
+  const confirm = el("confirmDisable");
+  if (confirm && !confirm.hidden) {
+    confirm.hidden = true;
+    return;
+  }
+  if (!settingsModal.hidden) closeSettings();
 });
 
 // Another tab changed the vocabulary.

@@ -11,6 +11,10 @@ const saveEl = document.getElementById("save");
 const bucketHintEl = document.getElementById("bucketHint");
 const bucketEl = document.getElementById("bucket");
 const missingHintEl = document.getElementById("missingHint");
+const confirmOverlay = document.getElementById("confirmDisable");
+
+/** The configuration that is actually saved and active, if any. */
+let savedSettings = null;
 
 /**
  * Fields with no sensible default.
@@ -95,14 +99,10 @@ function syncStateChanged() {
   missingHintEl.hidden = !(on && missing);
   if (on && missing) missingHintEl.textContent = `Fill in ${missing} to save.`;
 
-  backendStatusEl.textContent = active
-    ? `● ${backendLabel()}`
-    : complete
-      ? "● Ready — turn sync on to start"
-      : on
-        ? "● Not configured — fill in the fields below"
-        : "● Not configured";
-  backendStatusEl.dataset.active = String(active);
+  // Only two states exist: active (a saved configuration) or off. Edits that
+  // have not been saved do not change the status line.
+  backendStatusEl.textContent = savedSettings ? `● ${backendLabel(savedSettings)}` : "● Off";
+  backendStatusEl.dataset.active = String(Boolean(savedSettings));
 }
 
 /** Field names still empty, for the "what is missing" hint. */
@@ -114,9 +114,9 @@ function missingFields() {
 }
 
 /** `S3 · host / bucket`, mirroring the reader's "● provider · endpoint" line. */
-function backendLabel() {
-  const bucket = fieldValue("bucket") || DEFAULT_BUCKET;
-  let host = fieldValue("endpoint");
+function backendLabel(settings = {}) {
+  const bucket = settings.bucket || DEFAULT_BUCKET;
+  let host = settings.endpoint || "";
   try {
     host = new URL(host).host || host;
   } catch {
@@ -154,18 +154,20 @@ function readForm() {
 }
 
 function fillForm(settings) {
-  if (!settings) return;
-  // A configuration saved before Save verified the bucket can carry
-  // `enabled: true` with empty credentials. Show it as off so the switch never
-  // claims a sync that cannot run.
-  const complete = Boolean(settings.endpoint && settings.accessKey && settings.secretKey);
-  enabledEl.checked = Boolean(settings.enabled) && complete;
-  document.getElementById("endpoint").value = settings.endpoint || "";
-  document.getElementById("region").value = settings.region || "auto";
-  document.getElementById("bucket").value = settings.bucket || "";
-  document.getElementById("rootPath").value = settings.rootPath || "/";
-  document.getElementById("accessKey").value = settings.accessKey || "";
-  document.getElementById("secretKey").value = settings.secretKey || "";
+  // Off is the absence of a configuration: reset every field, including the
+  // bucket and root path, so enabling again starts from a clean form.
+  const complete = Boolean(
+    settings && settings.enabled && REQUIRED.every((id) => String(settings[id] || "").trim()),
+  );
+  const active = complete ? settings : null;
+  savedSettings = active;
+  enabledEl.checked = Boolean(active);
+  document.getElementById("endpoint").value = (settings && settings.endpoint) || "";
+  document.getElementById("region").value = (settings && settings.region) || "auto";
+  document.getElementById("bucket").value = (settings && settings.bucket) || "";
+  document.getElementById("rootPath").value = (settings && settings.rootPath) || "/";
+  document.getElementById("accessKey").value = (settings && settings.accessKey) || "";
+  document.getElementById("secretKey").value = (settings && settings.secretKey) || "";
   syncStateChanged();
 }
 
@@ -224,8 +226,8 @@ window.refreshSettings = refresh;
 
 document.getElementById("save").addEventListener("click", async () => {
   const settings = readForm();
-  if (settings.enabled && (!settings.endpoint || !settings.bucket || !settings.accessKey || !settings.secretKey)) {
-    setStatus("Endpoint, bucket and credentials are required.", "err");
+  if (settings.enabled && REQUIRED.some((id) => !settings[id])) {
+    setStatus("Endpoint and credentials are required.", "err");
     return;
   }
 
@@ -236,8 +238,8 @@ document.getElementById("save").addEventListener("click", async () => {
   try {
     const result = await send("vocab:saveSyncSettings", { settings });
     if (!result.saved) {
-      // Nothing was stored, so the switch must not claim sync is on.
-      enabledEl.checked = false;
+      // Nothing was stored: leave the draft (and switch) in place so the user
+      // can fix the field, while the status line keeps showing the saved state.
       setStatus(`Not saved. ${result.error}`, "err");
       return;
     }
@@ -254,7 +256,6 @@ document.getElementById("save").addEventListener("click", async () => {
     );
     await refresh();
   } catch (error) {
-    enabledEl.checked = false;
     setStatus(`Not saved. ${describeError(error)}`, "err");
   } finally {
     // `refresh()` normally restores this; the early returns above do not.
@@ -265,22 +266,48 @@ document.getElementById("save").addEventListener("click", async () => {
 // The switch and every field feed the same state, so Save enables exactly when
 // the form is complete and sync is on.
 /**
- * Turning sync off applies immediately.
+ * Turning sync off is destructive and always asks first.
  *
- * Enabling still requires Save (the bucket has to be verified), but disabling
- * has nothing to verify and a reader who flips the switch expects it to be off
- * now -- not after finding Save. Leaving it unpersisted also left the word book
- * showing a Sync button for a sync the reader had just switched off.
+ * The switch stays on until the confirmation resolves; cancelling leaves the
+ * current draft untouched. Confirming deletes the saved configuration and the
+ * stored credential, then resets the form so enabling again starts from blank.
  */
-enabledEl.addEventListener("change", async () => {
-  syncStateChanged();
-  if (enabledEl.checked) return;
+function openDisableConfirm() {
+  confirmOverlay.hidden = false;
+}
+
+function closeDisableConfirm() {
+  confirmOverlay.hidden = true;
+}
+
+async function confirmDisableSync() {
+  closeDisableConfirm();
   try {
-    await send("vocab:saveSyncSettings", { settings: readForm() });
-    setStatus("Sync turned off.", "ok");
+    await send("vocab:clearSyncSettings");
   } catch (error) {
     setStatus(`Could not turn sync off. ${describeError(error)}`, "err");
+    return;
   }
+  fillForm(null);
+  lastSyncEl.textContent = "";
+  setStatus("Cloud sync turned off. The saved configuration was deleted.", "ok");
+}
+
+document.getElementById("confirmDisableCancel").addEventListener("click", closeDisableConfirm);
+document.getElementById("confirmDisableOk").addEventListener("click", confirmDisableSync);
+confirmOverlay.addEventListener("click", (event) => {
+  if (event.target === confirmOverlay) closeDisableConfirm();
+});
+
+enabledEl.addEventListener("change", () => {
+  if (enabledEl.checked) {
+    syncStateChanged();
+    return;
+  }
+  // Keep the switch visually on while the confirmation dialog is open.
+  enabledEl.checked = true;
+  syncStateChanged();
+  openDisableConfirm();
 });
 for (const id of REQUIRED) {
   document.getElementById(id).addEventListener("input", syncStateChanged);

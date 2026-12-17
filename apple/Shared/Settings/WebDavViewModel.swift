@@ -4,31 +4,12 @@ enum WebDavAction: Equatable {
     case save
     case test
     case sync
+    case disable
 }
 
 @MainActor
 final class WebDavViewModel: ObservableObject {
-    @Published var config = WebDavConfigDto(
-        enabled: false,
-        backend: "webdav",
-        serverUrl: "",
-        username: "",
-        password: "",
-        rootPath: "/",
-        s3Endpoint: "",
-        s3Region: "auto",
-        s3Bucket: "",
-        s3AccessKey: "",
-        s3SecretKey: "",
-        s3PathStyle: true,
-        syncProgress: true,
-        syncBookmarks: true,
-        syncNotes: true,
-        syncShelf: true,
-        syncVocabulary: true,
-        syncBooks: true,
-        conflictPolicy: "silent"
-    )
+    @Published var config = WebDavActions.emptyConfig()
     @Published var persistedConfig: WebDavConfigDto? = nil
     @Published var loaded = false
     @Published var activeAction: WebDavAction? = nil
@@ -36,30 +17,20 @@ final class WebDavViewModel: ObservableObject {
 
     var busy: Bool { activeAction != nil }
 
-    /// True when every field the chosen backend cannot default is filled.
-    ///
-    /// Mirrors the browser settings page: Bucket is excluded because
-    /// `reader_model::sync::effective_s3_bucket` falls back to "reader", and the
-    /// WebDAV backend needs a server URL instead of an endpoint and keys.
-    var configComplete: Bool { Self.isComplete(config) }
-
-    /// The same test applied to an already-persisted configuration, so the status
-    /// line and the Save button can never disagree.
-    static func isComplete(_ cfg: WebDavConfigDto) -> Bool {
-        func filled(_ value: String?) -> Bool {
-            !(value ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
-        if cfg.backend == "s3" {
-            return filled(cfg.s3Endpoint) && filled(cfg.s3AccessKey) && filled(cfg.s3SecretKey)
-        }
-        return filled(cfg.serverUrl)
-    }
+    /// One predicate for Save, the status line and cleanup: S3 needs endpoint +
+    /// access key + secret; WebDAV needs a server URL. Bucket is excluded
+    /// because `effective_s3_bucket` falls back to "reader".
+    var configComplete: Bool { WebDavActions.isSyncConfigured(config) }
 
     init() {
         Task {
             if let cfg = try? await WebDavActions.loadConfig() {
                 self.config = cfg
-                self.persistedConfig = cfg
+                if cfg.enabled {
+                    self.persistedConfig = cfg
+                } else {
+                    self.persistedConfig = nil
+                }
             }
             self.loaded = true
         }
@@ -72,31 +43,26 @@ final class WebDavViewModel: ObservableObject {
     /// back on the next visit looking like stored configuration. iOS pushes the
     /// view and reloads anyway; making it explicit keeps both platforms the same.
     func reloadFromPersisted() {
-        if let persisted = persistedConfig {
-            config = persisted
-        }
+        config = persistedConfig ?? WebDavActions.emptyConfig()
     }
 
     func setCloudSyncEnabled(_ enabled: Bool) {
         if enabled {
             config.enabled = true
-            return
-        }
-        config.enabled = false
-        if var persisted = persistedConfig, persisted.enabled {
-            persisted.enabled = false
-            persistedConfig = persisted
-            Task {
-                try? await WebDavActions.saveConfig(persisted)
-            }
         }
     }
 
-    func updateAndPersistConfig(_ mutate: (inout WebDavConfigDto) -> Void) {
-        mutate(&config)
-        let snapshot = config
-        Task {
-            try? await WebDavActions.saveConfig(snapshot)
+    /// Turning sync off deletes the stored configuration and credentials, then
+    /// resets the whole form (including the selected provider) to defaults.
+    ///
+    /// State only changes after the clear succeeds so a failed write cannot
+    /// leave the screen claiming sync is off while the old config still syncs.
+    func disableCloudSync() {
+        runAction(.disable, labelKey: "sync_label_turn_off") {
+            try await WebDavActions.clearConfig()
+            self.config = WebDavActions.emptyConfig()
+            self.persistedConfig = nil
+            return L10n.string("sync_disabled")
         }
     }
 
@@ -108,7 +74,14 @@ final class WebDavViewModel: ObservableObject {
             try await WebDavActions.saveConfig(draft)
             self.config = draft
             self.persistedConfig = draft
-            let outcome = try await WebDavActions.syncNow()
+            // Saving already succeeded; a sync/network failure must not be
+            // reported as a failed save, or the user retries a stored config.
+            let outcome: SyncOutcomeDto
+            do {
+                outcome = try await WebDavActions.syncNow()
+            } catch {
+                return L10n.format("sync_saved_sync_failed_fmt", error.localizedDescription)
+            }
             var msg = L10n.format(
                 "sync_done_fmt",
                 Int(outcome.totalBooks),

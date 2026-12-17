@@ -52,26 +52,30 @@ test("typing re-evaluates the Save button", () => {
   assert.match(page, /for \(const id of REQUIRED\) \{[\s\S]{0,120}"input", syncStateChanged/);
 });
 
-test("turning sync off is persisted immediately", () => {
-  // Enabling needs Save because the bucket must be verified; disabling has
-  // nothing to verify, and a reader who flips the switch expects it off now.
-  // Leaving it unpersisted also left the word book showing a Sync button.
+test("turning sync off always confirms and then clears the saved configuration", () => {
+  // Every off transition is destructive: it asks first, then deletes the
+  // stored configuration and credential so enabling again starts from blank.
   const listener = page.slice(page.indexOf('enabledEl.addEventListener("change"'));
   const body = listener.slice(0, listener.indexOf("});"));
-  assert.match(body, /if \(enabledEl\.checked\) return/, "only the off direction saves");
-  assert.match(body, /saveSyncSettings/);
+  assert.match(body, /openDisableConfirm\(\)/);
+  assert.match(html, /id="confirmDisable"/);
+  assert.match(html, /id="confirmDisableTitle">Turn off cloud sync\?</);
+  assert.match(html, /id="confirmDisableCancel"/);
+  assert.match(html, /id="confirmDisableOk"/);
+  assert.match(page, /send\("vocab:clearSyncSettings"\)/);
+  assert.match(page, /fillForm\(null\)/);
 });
 
-test("the status line names the backend when active", () => {
-  const fn = page.slice(page.indexOf("function backendLabel()"));
+test("the status line has only active or off states", () => {
+  const fn = page.slice(page.indexOf("function backendLabel("));
   const body = fn.slice(0, fn.indexOf("\n}"));
   assert.match(body, /"S3"/);
-  assert.match(body, /bucket/);
+  assert.match(body, /settings\.bucket \|\| DEFAULT_BUCKET/);
   const stateStart = page.indexOf("function syncStateChanged()");
   const state = page.slice(stateStart, page.indexOf("\n}", stateStart));
-  assert.match(state, /● \$\{backendLabel\(\)\}/);
-  // Inactive states explain what is missing rather than showing a bare dot.
-  assert.match(state, /Not configured/);
+  assert.match(state, /backendLabel\(savedSettings\)/);
+  assert.match(state, /"● Off"/);
+  assert.doesNotMatch(page, /Not configured|Ready — turn sync on/);
 });
 
 test("there is no separate Last sync section", () => {
@@ -83,10 +87,10 @@ test("there is no separate Last sync section", () => {
   assert.match(fn.slice(0, 400), /last\.skipped\) return ""/);
 });
 
-test("a failed save keeps the switch off and explains why", () => {
+test("a failed save keeps the draft in place and explains why", () => {
   const save = page.slice(page.indexOf('document.getElementById("save")'));
   assert.match(save, /if \(!result\.saved\)/);
-  assert.match(save, /enabledEl\.checked = false/);
+  assert.doesNotMatch(save, /enabledEl\.checked = false/);
   assert.match(save, /setStatus\(`Not saved\./);
 });
 
@@ -164,9 +168,9 @@ test("an empty bucket is stored as the default, not as empty", () => {
 });
 
 test("the status line shows the effective bucket", () => {
-  const fn = page.slice(page.indexOf("function backendLabel()"));
+  const fn = page.slice(page.indexOf("function backendLabel("));
   const body = fn.slice(0, fn.indexOf("\n}"));
-  assert.match(body, /fieldValue\("bucket"\) \|\| DEFAULT_BUCKET/);
+  assert.match(body, /settings\.bucket \|\| DEFAULT_BUCKET/);
 });
 
 test("the bucket label stays a label, with the default as a hint", () => {
@@ -214,4 +218,14 @@ test("the navigation switches the visible panel", () => {
   assert.match(page, /document\.getElementById\(`panel-\$\{key\}`\)\.hidden = key !== target/);
   assert.match(page, /showSection\("sync"\)/);
   assert.match(page, /addEventListener\("click", \(\) => showSection\(item\.dataset\.section\)\)/);
+});
+
+test("turning sync off deletes the stored configuration in the worker", () => {
+  const bg = fs.readFileSync(path.join(SRC, "background.js"), "utf8");
+  assert.match(bg, /"vocab:clearSyncSettings"/);
+  assert.match(bg, /await clearSettings\(\)/);
+  assert.match(store, /export async function clearSettings\(\)/);
+  assert.match(store, /export function isSettingsComplete\(settings\)/);
+  assert.match(bg, /!isSettingsComplete\(settings\)/);
+  assert.match(store, /!isSettingsComplete\(config\)/);
 });

@@ -1426,6 +1426,10 @@ impl ReaderEngine {
             .await
     }
 
+    pub async fn clear_webdav_settings(&self) -> Result<(), FfiError> {
+        self.blocking(|core| core.clear_webdav_settings()).await
+    }
+
     pub async fn get_sync_logs(&self) -> Result<Vec<String>, FfiError> {
         self.blocking(|core| Ok(core.get_sync_logs())).await
     }

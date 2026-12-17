@@ -3,6 +3,7 @@ import SwiftUI
 struct WebDavSyncView: View {
     @StateObject private var vm = WebDavViewModel()
     @State private var showS3Advanced = false
+    @State private var showDisableConfirm = false
     var onLibraryChanged: () -> Void
 
     var body: some View {
@@ -10,6 +11,14 @@ struct WebDavSyncView: View {
             // Applies to the macOS tab, which keeps its @StateObject between
             // visits: unsaved edits must not survive leaving the screen.
             .onAppear { vm.reloadFromPersisted() }
+            .alert(L10n.string("sync_disable_confirm_title"), isPresented: $showDisableConfirm) {
+                Button(L10n.string("action_cancel"), role: .cancel) {}
+                Button(L10n.string("sync_disable_confirm_action"), role: .destructive) {
+                    vm.disableCloudSync()
+                }
+            } message: {
+                Text(L10n.string("sync_disable_confirm_body"))
+            }
     }
 
     private var content: some View {
@@ -19,7 +28,15 @@ struct WebDavSyncView: View {
             Section {
                 Toggle(isOn: Binding(
                     get: { vm.config.enabled },
-                    set: { vm.setCloudSyncEnabled($0) }
+                    set: { newVal in
+                        // Turning sync off is destructive and always asks first;
+                        // the switch stays on until the user confirms.
+                        if newVal {
+                            vm.setCloudSyncEnabled(true)
+                        } else {
+                            showDisableConfirm = true
+                        }
+                    }
                 )) {
                     HStack(spacing: 12) {
                         SettingsRowIcon(systemName: "icloud.fill", color: .cyan)
@@ -37,25 +54,15 @@ struct WebDavSyncView: View {
                     }
                     return activeCfg.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines)
                 }()
-                // Same predicate as Save (`configComplete`), applied to the
-                // persisted configuration. "Paused" used to mean "any field was
-                // filled", so a half-filled form showed as configured while Save
-                // stayed disabled -- the status and the button disagreed.
-                // Same predicate as Save, applied to the persisted configuration:
-                // "Paused" used to mean "any field was filled", so a half-filled
-                // form showed as configured while Save stayed disabled.
-                let hasConfiguredBackend = WebDavViewModel.isComplete(activeCfg)
                 let backendDetail = endpointHint.isEmpty ? backendName : "\(backendName) · \(endpointHint)"
-                let isPersistedEnabled = vm.persistedConfig?.enabled == true
-                let statusText: String = {
-                    if isPersistedEnabled {
-                        return L10n.format("sync_active_backend_fmt", backendDetail)
-                    }
-                    if hasConfiguredBackend {
-                        return L10n.format("translation_paused_service_fmt", backendName)
-                    }
-                    return L10n.string("translation_unconfigured_status")
+                let isPersistedEnabled: Bool = {
+                    guard let persisted = vm.persistedConfig else { return false }
+                    return persisted.enabled && WebDavActions.isSyncConfigured(persisted)
                 }()
+                // Only two states: active (saved, complete configuration) or off.
+                let statusText = isPersistedEnabled
+                    ? L10n.format("sync_active_backend_fmt", backendDetail)
+                    : L10n.string("sync_status_off")
                 HStack(spacing: 8) {
                     Circle()
                         .fill(isPersistedEnabled ? Color.green : Color.secondary.opacity(0.55))
@@ -123,7 +130,7 @@ struct WebDavSyncView: View {
                         )
                         syncField(
                             title: L10n.string("sync_root_path_label"),
-                            placeholder: "/Reader",
+                            placeholder: "/",
                             text: $vm.config.rootPath
                         )
                         Toggle(
@@ -141,7 +148,8 @@ struct WebDavSyncView: View {
                         title: L10n.string("sync_server_url_label"),
                         placeholder: "https://host/dav",
                         text: $vm.config.serverUrl,
-                        isUrl: true
+                        isUrl: true,
+                        isRequired: true
                     )
                     syncField(
                         title: L10n.string("sync_username_label"),
@@ -156,7 +164,7 @@ struct WebDavSyncView: View {
                     )
                     syncField(
                         title: L10n.string("sync_root_path_label"),
-                        placeholder: "/Reader",
+                        placeholder: "/",
                         text: $vm.config.rootPath
                     )
                 }
@@ -304,14 +312,6 @@ struct WebDavSyncView: View {
         #endif
     }
 
-    private func binding(_ keyPath: WritableKeyPath<WebDavConfigDto, Bool>) -> Binding<Bool> {
-        Binding(
-            get: { vm.config[keyPath: keyPath] },
-            set: { newVal in
-                vm.updateAndPersistConfig { $0[keyPath: keyPath] = newVal }
-            }
-        )
-    }
 }
 
 private struct WebDavCompactButtonStyle: ButtonStyle {

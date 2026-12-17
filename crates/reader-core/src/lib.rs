@@ -2080,6 +2080,19 @@ impl AppCore {
             .set_sync_kv(WEBDAV_CONFIG_KEY, &serde_json::to_string(&cfg)?)
     }
 
+    /// Removes the stored cloud sync configuration.
+    ///
+    /// Turning sync off is a full clear: the next load returns the default
+    /// configuration and the user must enter their storage details again.
+    /// Secrets live in the platform credential stores and are cleared there.
+    pub fn clear_webdav_settings(&self) -> ReaderResult<()> {
+        self.storage.delete_sync_kv(WEBDAV_CONFIG_KEY)?;
+        if let Ok(mut guard) = self.cached_sync_client.lock() {
+            *guard = None;
+        }
+        Ok(())
+    }
+
     pub fn load_webdav_settings(&self) -> ReaderResult<WebDavConfig> {
         let mut cfg: WebDavConfig = match self.storage.get_sync_kv(WEBDAV_CONFIG_KEY)? {
             Some(s) => serde_json::from_str(&s)?,
@@ -2749,6 +2762,33 @@ mod tests {
             .set_sync_kv(WEBDAV_CONFIG_KEY, &serde_json::to_string(&stale).unwrap())
             .unwrap();
         assert!(core.load_webdav_settings().unwrap().sync_vocabulary);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn clearing_webdav_settings_removes_the_stored_configuration() {
+        let root = test_root("clear_webdav_settings");
+        let _ = std::fs::remove_dir_all(&root);
+        let core = AppCore::open(root.join("data"), root.join("cache"), None).unwrap();
+
+        let cfg = reader_model::WebDavConfig {
+            enabled: true,
+            backend: "s3".to_string(),
+            s3_endpoint: "https://s3.example.com".to_string(),
+            s3_bucket: "reader".to_string(),
+            s3_access_key: "key".to_string(),
+            ..Default::default()
+        };
+        core.save_webdav_settings(cfg).unwrap();
+        assert!(!core.load_webdav_settings().unwrap().s3_endpoint.is_empty());
+
+        core.clear_webdav_settings().unwrap();
+        let cleared = core.load_webdav_settings().unwrap();
+        assert!(!cleared.enabled);
+        assert_eq!(cleared.backend, "webdav");
+        assert!(cleared.s3_endpoint.is_empty());
+        assert!(cleared.s3_access_key.is_empty());
 
         let _ = std::fs::remove_dir_all(&root);
     }

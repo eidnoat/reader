@@ -23,6 +23,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -33,6 +34,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -56,7 +58,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.eidnoat.reader.R
 import com.eidnoat.reader.ui.adaptive.DeviceLayoutClass
 import com.eidnoat.reader.ui.adaptive.isTabletLike
-import uniffi.reader_ffi.WebDavConfigDto
 
 @Composable
 fun WebDavScreen(
@@ -66,10 +67,18 @@ fun WebDavScreen(
     vm: WebDavViewModel = viewModel(),
 ) {
     val st by vm.state.collectAsState()
-    val cfg = st.config
     val pad = if (layoutClass.isTabletLike()) 24.dp else 16.dp
     val context = LocalContext.current
     var showS3Advanced by remember { mutableStateOf(false) }
+    var showDisableConfirm by remember { mutableStateOf(false) }
+
+    // Wait for the stored configuration before showing the form; otherwise the
+    // default empty config flashes and a quick edit can be overwritten by load.
+    if (!st.loaded) {
+        Column(modifier = modifier.fillMaxSize()) {}
+        return
+    }
+    val cfg = st.config
 
     // The ViewModel survives leaving this sub-page, so drop unsaved edits when it
     // is shown again; otherwise a draft returns looking like saved settings.
@@ -95,7 +104,9 @@ fun WebDavScreen(
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SwitchRow(stringResource(R.string.sync_enable_cloud), cfg.enabled) { v ->
-                    vm.setCloudSyncEnabled(v)
+                    // Turning sync off is destructive and always asks first; the
+                    // switch stays on until the user confirms.
+                    if (!v) showDisableConfirm = true else vm.setCloudSyncEnabled(true)
                 }
                 val persisted = st.persistedConfig
                 val activeCfg = persisted ?: cfg
@@ -107,29 +118,17 @@ fun WebDavScreen(
                 } else {
                     activeCfg.serverUrl.trim()
                 }
-                // Fields with no sensible default. Bucket is excluded: an empty one
-                // uses DEFAULT_S3_BUCKET, so it cannot block saving. Save stays
-                // disabled until these are filled, matching the browser.
-                fun isComplete(c: WebDavConfigDto): Boolean =
-                    if (c.backend == "s3") {
-                        c.s3Endpoint.trim().isNotEmpty() &&
-                            c.s3AccessKey.trim().isNotEmpty() &&
-                            c.s3SecretKey.trim().isNotEmpty()
-                    } else {
-                        c.serverUrl.trim().isNotEmpty()
-                    }
-
-                val configComplete = isComplete(cfg)
-                // Same predicate as Save: "Paused" used to mean "any field was
-                // filled", so a half-filled form showed as configured while Save
-                // stayed disabled.
-                val hasConfiguredBackend = isComplete(activeCfg)
+                // One predicate for Save, the status line and cleanup: S3 needs
+                // endpoint + access key + secret; WebDAV needs a server URL.
+                val configComplete = WebDavActions.isSyncConfigured(cfg)
                 val backendDetail = if (endpointHint.isNotEmpty()) "$backendName · $endpointHint" else backendName
-                val isPersistedEnabled = persisted?.enabled == true
-                val statusText = when {
-                    isPersistedEnabled -> "● " + stringResource(R.string.sync_active_backend_fmt, backendDetail)
-                    hasConfiguredBackend -> "● " + stringResource(R.string.translation_paused_service_fmt, backendName)
-                    else -> "● " + stringResource(R.string.translation_unconfigured_status)
+                val isPersistedEnabled = persisted != null && persisted.enabled &&
+                    WebDavActions.isSyncConfigured(persisted)
+                // Only two states: active (saved, complete configuration) or off.
+                val statusText = if (isPersistedEnabled) {
+                    "● " + stringResource(R.string.sync_active_backend_fmt, backendDetail)
+                } else {
+                    "● " + stringResource(R.string.sync_status_off)
                 }
                 Text(
                     text = statusText,
@@ -270,7 +269,7 @@ fun WebDavScreen(
                                             onValueChange = { v -> vm.updateConfig { it.copy(rootPath = v) } },
                                             enabled = cfg.enabled,
                                             label = { Text(stringResource(R.string.sync_root_path_label)) },
-                                            placeholder = { Text("/Reader") },
+                                            placeholder = { Text("/") },
                                             singleLine = true,
                                             modifier = Modifier.fillMaxWidth(),
                                         )
@@ -288,7 +287,7 @@ fun WebDavScreen(
                             value = cfg.serverUrl,
                             onValueChange = { v -> vm.updateConfig { it.copy(serverUrl = v) } },
                             enabled = cfg.enabled,
-                            label = { Text(stringResource(R.string.sync_server_url_label)) },
+                            label = { Text(fieldLabel(stringResource(R.string.sync_server_url_label), required = true)) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                             modifier = Modifier.fillMaxWidth(),
@@ -344,6 +343,32 @@ fun WebDavScreen(
             }
         }
     }
+
+    if (showDisableConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDisableConfirm = false },
+            title = { Text(stringResource(R.string.sync_disable_confirm_title)) },
+            text = { Text(stringResource(R.string.sync_disable_confirm_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDisableConfirm = false
+                        vm.disableCloudSync()
+                    },
+                ) {
+                    Text(
+                        stringResource(R.string.sync_disable_confirm_action),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDisableConfirm = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
 }
 
 /**
@@ -367,5 +392,3 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
     }
 }
 
-@Suppress("unused")
-private fun WebDavConfigDto.isConfigured() = serverUrl.isNotBlank()

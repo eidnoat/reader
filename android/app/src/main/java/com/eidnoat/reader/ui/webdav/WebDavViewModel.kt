@@ -17,27 +17,7 @@ import kotlinx.coroutines.withContext
 import uniffi.reader_ffi.WebDavConfigDto
 
 data class WebDavUiState(
-    val config: WebDavConfigDto = WebDavConfigDto(
-        enabled = false,
-        backend = "webdav",
-        serverUrl = "",
-        username = "",
-        password = "",
-        rootPath = "/",
-        s3Endpoint = "",
-        s3Region = "auto",
-        s3Bucket = "",
-        s3AccessKey = "",
-        s3SecretKey = "",
-        s3PathStyle = true,
-        syncProgress = true,
-        syncBookmarks = true,
-        syncNotes = true,
-        syncShelf = true,
-        syncVocabulary = true,
-        syncBooks = true,
-        conflictPolicy = "silent",
-    ),
+    val config: WebDavConfigDto = WebDavActions.emptyConfig(),
     val persistedConfig: WebDavConfigDto? = null,
     val loaded: Boolean = false,
     val busy: Boolean = false,
@@ -54,11 +34,12 @@ class WebDavViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         viewModelScope.launch {
-            val cfg = runCatching { WebDavActions.loadConfig(getApplication()) }.getOrNull()
+            val cfg = runCatching { WebDavActions.loadConfig(getApplication()) }
+                .getOrNull() ?: WebDavActions.emptyConfig()
             _state.update {
                 it.copy(
-                    config = cfg ?: it.config,
-                    persistedConfig = cfg,
+                    config = cfg,
+                    persistedConfig = cfg.takeIf { active -> active.enabled },
                     loaded = true,
                 )
             }
@@ -77,31 +58,49 @@ class WebDavViewModel(app: Application) : AndroidViewModel(app) {
      * came back on the next one looking like stored configuration.
      */
     fun reloadFromPersisted() {
-        val persisted = _state.value.persistedConfig ?: return
-        _state.update { it.copy(config = persisted) }
+        val persisted = _state.value.persistedConfig
+        _state.update { it.copy(config = persisted ?: WebDavActions.emptyConfig()) }
     }
 
     fun setCloudSyncEnabled(enabled: Boolean) {
         if (enabled) {
             _state.update { it.copy(config = it.config.copy(enabled = true)) }
-            return
-        }
-        val persisted = _state.value.persistedConfig
-        _state.update { it.copy(config = it.config.copy(enabled = false)) }
-        if (persisted != null && persisted.enabled) {
-            val disabledCfg = persisted.copy(enabled = false)
-            _state.update { it.copy(persistedConfig = disabledCfg) }
-            viewModelScope.launch {
-                runCatching { WebDavActions.saveConfig(getApplication(), disabledCfg) }
-            }
         }
     }
 
-    fun updateAndPersistConfig(transform: (WebDavConfigDto) -> WebDavConfigDto) {
-        val updated = transform(_state.value.config)
-        _state.update { it.copy(config = updated) }
+    /**
+     * Turning sync off deletes the stored configuration and credentials, then
+     * resets the whole form (including the selected provider) to defaults.
+     *
+     * Only updates the UI after the clear succeeds so a failed write cannot
+     * leave the screen claiming sync is off while the old config still syncs.
+     */
+    fun disableCloudSync() {
+        if (_state.value.busy) return
+        _state.update { it.copy(busy = true) }
         viewModelScope.launch {
-            runCatching { WebDavActions.saveConfig(getApplication(), updated) }
+            val result = withContext(Dispatchers.IO) {
+                runCatching { WebDavActions.clearConfig(getApplication()) }
+            }
+            result.onSuccess {
+                _state.update {
+                    it.copy(
+                        config = WebDavActions.emptyConfig(),
+                        persistedConfig = null,
+                        busy = false,
+                    )
+                }
+                emitToast(str(R.string.sync_disabled))
+            }.onFailure { error ->
+                _state.update { it.copy(busy = false) }
+                emitToast(
+                    str(
+                        R.string.sync_failed_fmt,
+                        str(R.string.sync_label_turn_off),
+                        error.message.orEmpty(),
+                    ),
+                )
+            }
         }
     }
 
@@ -138,14 +137,22 @@ class WebDavViewModel(app: Application) : AndroidViewModel(app) {
         ReaderCoreHolder.engine().testWebdavConnection(draft)
         WebDavActions.saveConfig(getApplication(), draft)
         _state.update { it.copy(config = draft, persistedConfig = draft) }
-        val o = WebDavActions.syncNow(getApplication())
-        str(
-            R.string.sync_done_fmt,
-            o.totalBooks.toInt(),
-            o.booksAdded.toInt(),
-            o.filesUploaded.toInt(),
-            o.statesUploaded.toInt(),
-            o.statesDownloaded.toInt(),
-        ) + if (o.failures.isNotEmpty()) str(R.string.sync_done_failures_fmt, o.failures.size) else ""
+        // Saving already succeeded; a sync/network failure must not be reported
+        // as a failed save, or the user retries a configuration that is stored.
+        runCatching { WebDavActions.syncNow(getApplication()) }.fold(
+            onSuccess = { o ->
+                str(
+                    R.string.sync_done_fmt,
+                    o.totalBooks.toInt(),
+                    o.booksAdded.toInt(),
+                    o.filesUploaded.toInt(),
+                    o.statesUploaded.toInt(),
+                    o.statesDownloaded.toInt(),
+                ) + if (o.failures.isNotEmpty()) str(R.string.sync_done_failures_fmt, o.failures.size) else ""
+            },
+            onFailure = { error ->
+                str(R.string.sync_saved_sync_failed_fmt, error.message.orEmpty())
+            },
+        )
     }
 }

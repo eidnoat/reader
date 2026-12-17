@@ -319,6 +319,14 @@
 "sync_backend_title" = "Sync Backend";
 "sync_active_backend_fmt" = "Active: %1$@";
 "sync_inactive_backend_fmt" = "Disabled (%1$@)";
+"sync_status_off" = "Off";
+"sync_disable_confirm_title" = "Turn off cloud sync?";
+"sync_disable_confirm_body" = "Cloud sync settings and stored credentials (Endpoint, Bucket, Access Key, Secret Key) on this device will be deleted. You will need to enter them again to re-enable sync. Local books and vocabulary are kept, remote files are not deleted, and other devices are unaffected.";
+"sync_disable_confirm_action" = "Turn off and delete";
+"sync_disabled" = "Cloud sync turned off. The saved configuration was deleted.";
+"sync_label_turn_off" = "Turn off";
+"sync_saved_sync_failed_fmt" = "Saved, but sync failed: %1$@";
+"settings_cloud_sync_off" = "Cloud sync is off";
 "sync_enable_cloud" = "Enable Cloud Sync";
 "sync_enable_webdav" = "Enable Cloud Sync (WebDAV)";
 "sync_server_url_label" = "Server URL (https://host/dav)";
