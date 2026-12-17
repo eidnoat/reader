@@ -350,3 +350,45 @@ test("sentenceWindow truncates a very long sentence to 500 chars", () => {
   const win = Locator.sentenceWindow(long, 0, 4, 0);
   assert.equal(win.sentence.length, Locator.MAX_SENTENCE_CHARS);
 });
+
+// ---- sentence anchors ------------------------------------------------------
+
+test("a word in a different sentence is a different source", () => {
+  // Reported case: collecting "the" in the first sentence of a long <p> marked
+  // "the" anywhere else in that paragraph as already collected, because the
+  // anchor hashed the whole paragraph.
+  const text =
+    "A vocabulary is a set of words. It is also the set of words known to an individual. " +
+    "The word vocabulary is central to this article.";
+  const first = text.indexOf("vocabulary");
+  const last = text.lastIndexOf("vocabulary");
+  const a = Locator.sentenceAnchor(text, first, first + 10);
+  const b = Locator.sentenceAnchor(text, last, last + 10);
+  assert.notEqual(a, b, "different sentences must hash differently");
+});
+
+test("any word inside one sentence shares its anchor", () => {
+  const text = "It is also the set of words known to an individual.";
+  const also = text.indexOf("also");
+  const individual = text.indexOf("individual");
+  assert.equal(
+    Locator.sentenceAnchor(text, also, also + 4),
+    Locator.sentenceAnchor(text, individual, individual + 10),
+    "the source is the sentence, so position within it is irrelevant",
+  );
+});
+
+test("the sentence anchor is unaffected by surrounding whitespace", () => {
+  const text = "First one.   Second sentence here.   Third.";
+  const at = text.indexOf("Second");
+  const a = Locator.sentenceAnchor(text, at, at + 6);
+  // Same sentence reached from a different offset, with the runs of spaces.
+  const b = Locator.sentenceAnchor(text, text.indexOf("here"), text.indexOf("here") + 4);
+  assert.equal(a, b);
+});
+
+test("an unmeasurable selection falls back rather than throwing", () => {
+  const text = "Short.";
+  assert.equal(Locator.sentenceAnchor(text, 99, 120), "p0");
+  assert.equal(Locator.sentenceAnchor(text, 3, 1), "p0");
+});

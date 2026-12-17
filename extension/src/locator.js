@@ -195,6 +195,33 @@ function paragraphAnchor(node) {
   return `p${fnv1a32(text.slice(0, 512)).toString(16).padStart(8, "0")}`;
 }
 
+/**
+ * Anchor for the sentence containing the selection, not the whole paragraph.
+ *
+ * Paragraph-level anchors made every word inside a long `<p>` resolve to the
+ * same place: collecting "the" in the first sentence marked "the" anywhere else
+ * in the same paragraph as already collected, and the card showed the first
+ * sentence's source. The card stores one sentence per source, so the sentence is
+ * what identifies it.
+ *
+ * `text` is the paragraph's text and `start`/`end` are the selection's offsets
+ * inside it, exactly as `sentenceWindow` takes them.
+ */
+function sentenceAnchor(text, start, end) {
+  if (typeof text !== "string" || start < 0 || end > text.length || end < start) {
+    return "p0";
+  }
+  let sentenceStart = start;
+  while (sentenceStart > 0 && !SENTENCE_END.test(text[sentenceStart - 1])) sentenceStart -= 1;
+  let sentenceEnd = end;
+  while (sentenceEnd < text.length && !SENTENCE_END.test(text[sentenceEnd])) sentenceEnd += 1;
+  if (sentenceEnd < text.length) sentenceEnd += 1;
+
+  const sentence = normalizeWhitespace(text.slice(sentenceStart, sentenceEnd));
+  if (!sentence) return "p0";
+  return `p${fnv1a32(sentence.slice(0, 512)).toString(16).padStart(8, "0")}`;
+}
+
 /** Titles are display data; keep them one segment and reasonably short. */
 function sanitizeTitle(title) {
   const cleaned = normalizeWhitespace(title || "").replace(/\|/g, "\uff5c");
@@ -267,4 +294,4 @@ function sentenceWindow(text, start, end, radius) {
 }
 
 // Exposed as a global because content scripts are classic scripts.
-globalThis.ReaderVocabLocator = { MAX_SENTENCE_CHARS, sentenceWindow, PARAGRAPH_SELECTOR, TRACKING_PARAMS, TRACKING_PREFIXES, WEB_LOCATOR_PREFIX, buildWebLocator, canonicalizeUrl, fnv1a32, normalizeWhitespace, paragraphAnchor, parseWebLocator, sanitizeTitle, siteBookId, siteHost, urlPathLabel };
+globalThis.ReaderVocabLocator = { MAX_SENTENCE_CHARS, sentenceWindow, sentenceAnchor, PARAGRAPH_SELECTOR, TRACKING_PARAMS, TRACKING_PREFIXES, WEB_LOCATOR_PREFIX, buildWebLocator, canonicalizeUrl, fnv1a32, normalizeWhitespace, paragraphAnchor, parseWebLocator, sanitizeTitle, siteBookId, siteHost, urlPathLabel };

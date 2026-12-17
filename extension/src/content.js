@@ -150,8 +150,26 @@ async function currentSelectionInfo() {
     rect,
     range,
     canonicalUrl,
-    anchor: Locator.paragraphAnchor(range.startContainer),
+    // Anchor the sentence, not the paragraph: one source is one sentence, so a
+    // paragraph-level anchor made every occurrence in a long <p> look like the
+    // same, already-collected source.
+    anchor: anchorForRange(range),
   };
+}
+
+/**
+ * Sentence anchor for a selection inside its paragraph.
+ *
+ * Falls back to the paragraph anchor when the container cannot be measured,
+ * which keeps a selection collectible rather than silently rejecting it.
+ */
+function anchorForRange(range) {
+  const paragraph = paragraphOf(range.startContainer);
+  if (!paragraph) return Locator.paragraphAnchor(range.startContainer);
+  const text = paragraph.textContent || "";
+  const start = offsetWithin(paragraph, range.startContainer, range.startOffset);
+  const end = offsetWithin(paragraph, range.endContainer, range.endOffset);
+  return Locator.sentenceAnchor(text, start, end);
 }
 
 /** Builds the locator for a selection, reusing a stable title. */
@@ -473,7 +491,7 @@ document.addEventListener(
       rect,
       range: rangeOfElement(mark),
       canonicalUrl: Locator.canonicalizeUrl(location.href),
-      anchor: Locator.paragraphAnchor(mark),
+      anchor: anchorForRange(rangeOfElement(mark)),
     });
   },
   true,
