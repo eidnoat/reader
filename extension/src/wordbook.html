@@ -306,6 +306,239 @@
       }
       .sentence b { font-weight: 700; }
       .empty { color: var(--muted); font-size: 13px; }
+
+      /* ---- settings dialog ---- */
+      /* Opened over the vocabulary page from the header's Settings button,
+         matching the reader's own two-column settings window. */
+      .overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 50;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px 16px;
+        background: rgba(0, 0, 0, .35);
+      }
+      .dialog {
+        display: flex;
+        width: min(920px, 100%);
+        height: min(640px, 100%);
+        min-height: 420px;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        box-shadow: 0 18px 48px rgba(0, 0, 0, .18);
+        overflow: hidden;
+      }
+      .sidebar {
+        width: 208px;
+        flex: 0 0 auto;
+        padding: 16px 10px;
+        border-right: 1px solid var(--border);
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .sidebar-title {
+        padding: 4px 10px 10px;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .nav {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .dialog .nav-item {
+        display: block;
+        width: 100%;
+        text-align: left;
+        border: none;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        font-size: 13px;
+        padding: 7px 10px;
+        border-radius: 7px;
+        cursor: pointer;
+      }
+      .dialog .nav-item:hover { background: var(--bg-subtle); }
+      .dialog .nav-item[aria-current="page"] { background: var(--bg-subtle); font-weight: 600; }
+
+      .pane {
+        flex: 1 1 auto;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+      }
+      .pane-head {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        padding: 14px 22px;
+        border-bottom: 1px solid var(--border);
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .pane-head .sep { margin: 0 6px; }
+      .pane-head #sectionTitle { color: var(--fg); font-weight: 600; }
+      #settingsClose {
+        margin-left: auto;
+        border: none;
+        background: transparent;
+        padding: 4px 6px;
+        color: var(--muted);
+        line-height: 1;
+      }
+      #settingsClose:hover { background: var(--bg-subtle); color: var(--fg); }
+      .pane-body {
+        flex: 1 1 auto;
+        overflow-y: auto;
+        padding: 18px 22px 28px;
+      }
+      .panel[hidden] { display: none; }
+
+      .dialog p.lede { margin: 0 0 18px; color: var(--muted); font-size: 13px; }
+
+      .dialog label { display: block; margin: 12px 0 4px; font-size: 13px; }
+      .dialog label:first-of-type { margin-top: 0; }
+      .dialog input[type="text"],
+      .dialog input[type="password"],
+      .dialog input[type="url"] {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 7px 10px;
+        border: 1px solid var(--border);
+        border-radius: 7px;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+      }
+      .dialog .row { display: flex; gap: 12px; }
+      .dialog .row > div { flex: 1; }
+      .dialog .hint { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
+      .dialog .actions { display: flex; gap: 10px; align-items: center; margin-top: 18px; }
+      .dialog button {
+        font: inherit;
+        font-size: 13px;
+        padding: 7px 15px;
+        border-radius: 7px;
+        border: 1px solid var(--border);
+        background: transparent;
+        color: inherit;
+        cursor: pointer;
+      }
+      .dialog button.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #fff;
+      }
+      .dialog button:disabled { opacity: 0.5; cursor: default; }
+      #status { font-size: 13px; }
+      #status.ok { color: var(--ok); }
+      #status.err, .hint.err { color: var(--danger); }
+      #banner {
+        margin: 0 0 18px;
+        padding: 12px 14px;
+        border-radius: 10px;
+        border: 1px solid var(--danger);
+        font-size: 13px;
+      }
+      #banner code { font-size: 12px; }
+      /* Toggle switch. A checkbox cannot be styled consistently across the
+         platforms this runs on, so the input is hidden and the track/knob draw
+         the state; the input stays focusable for keyboard and a11y. */
+      .dialog .switch {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        margin-top: 0;
+        cursor: pointer;
+        user-select: none;
+        /* Anchors the visually-hidden input, which is absolutely positioned. */
+        position: relative;
+      }
+      .switch input {
+        /* Hidden from view but still focusable, so keyboard and screen readers
+           keep working; `display: none` would remove it from the tab order. */
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        opacity: 0;
+        margin: 0;
+        cursor: pointer;
+      }
+      .switch .track {
+        position: relative;
+        flex: 0 0 auto;
+        width: 34px;
+        height: 20px;
+        border-radius: 999px;
+        /* Falls back to --border, which both pages define. */
+        background: var(--border-strong, var(--border));
+        transition: background 120ms ease;
+      }
+      .switch .knob {
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: var(--bg);
+        box-shadow: 0 1px 2px rgba(0, 0, 0, .35);
+        transition: transform 120ms ease;
+      }
+      .switch input:checked + .track { background: var(--accent); }
+      .switch input:checked + .track .knob { transform: translateX(14px); }
+      .switch input:focus-visible + .track {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+      .switch-label { font-weight: 600; }
+
+      /* Disabled state matches the native screen: the fields stay in place and
+         dim, rather than disappearing. */
+      .greyable { margin-top: 4px; transition: opacity 120ms ease; }
+      .greyable[data-off="true"] { opacity: .45; }
+      .greyable[data-off="true"] input,
+      .greyable[data-off="true"] details { pointer-events: none; }
+
+      /* Status line above the fields, like the reader's ● status row. */
+      .backend-status {
+        margin: 10px 0 0;
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--muted);
+      }
+      .backend-status[data-active="true"] { color: var(--ok); }
+
+      #save:disabled { opacity: .45; cursor: default; }
+
+      /* Required marker and the bucket's default hint. */
+      .req { color: var(--danger); margin-left: 2px; }
+      /* Shown only while Save is disabled for missing fields. */
+      #missingHint { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
+      #missingHint[hidden] { display: none; }
+      #lastSync { margin: 10px 0 0; }
+      #lastSync:empty { display: none; }
+
+      .dialog details { margin-top: 8px; }
+      .dialog summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+      /* Advanced settings hold the rare fields; keep them out of the main flow. */
+      .dialog details.advanced {
+        margin-top: 16px;
+        padding-top: 12px;
+        border-top: 1px solid var(--border);
+      }
+      .dialog details.advanced summary { font-weight: 600; color: var(--fg); }
+      .dialog details.advanced[open] summary { margin-bottom: 8px; }
     </style>
   </head>
   <body>
@@ -364,6 +597,110 @@
       </section>
     </main>
 
+    <div class="overlay" id="settingsModal" hidden>
+      <div class="dialog" role="dialog" aria-modal="true" aria-label="Settings">
+        <aside class="sidebar">
+          <div class="sidebar-title">Settings</div>
+          <nav class="nav" aria-label="Settings sections">
+            <button class="nav-item" id="navSync" data-section="sync" aria-current="page">
+              Cloud Sync
+            </button>
+            <button class="nav-item" id="navBackup" data-section="backup">Backup</button>
+          </nav>
+        </aside>
+
+        <section class="pane">
+          <header class="pane-head">
+            Settings<span class="sep">/</span><span id="sectionTitle">Cloud Sync</span>
+            <button id="settingsClose" title="Close" aria-label="Close">✕</button>
+          </header>
+          <div class="pane-body">
+            <div id="banner" hidden></div>
+
+            <div class="panel" id="panel-sync">
+              <p class="lede">
+                Words collected in the browser live in this profile. Enable sync to share them
+                with the Reader apps through your own storage bucket.
+              </p>
+
+              <!-- Mirrors the native cloud-sync screen: the switch sits on top, a
+                   status line describes the active backend, and the fields below
+                   are dimmed and disabled -- not hidden -- when sync is off. -->
+              <label class="switch">
+                <input type="checkbox" id="enabled" role="switch" />
+                <span class="track" aria-hidden="true"><span class="knob"></span></span>
+                <span class="switch-label">Enable cloud sync</span>
+              </label>
+
+              <p class="backend-status" id="backendStatus">● Not configured</p>
+
+              <div id="syncDetails" class="greyable">
+                <!-- Required fields carry a marker: without it a disabled Save looks
+                     broken rather than conditional. -->
+                <label for="endpoint">Endpoint <span class="req" aria-hidden="true">*</span></label>
+                <input type="url" id="endpoint" placeholder="https://s3.example.com" required />
+
+                <!-- Not required: the reader's DEFAULT_S3_BUCKET applies, so an empty
+                     field is a valid choice. The label stays the field's name; the
+                     default is announced underneath so the two cannot be confused
+                     for one another when they happen to match. -->
+                <label for="bucket">Bucket</label>
+                <input type="text" id="bucket" placeholder="reader" />
+                <p class="hint" id="bucketHint">Defaults to “reader” when empty.</p>
+
+                <label for="accessKey">Access key <span class="req" aria-hidden="true">*</span></label>
+                <input type="text" id="accessKey" autocomplete="off" required />
+
+                <label for="secretKey">Secret key <span class="req" aria-hidden="true">*</span></label>
+                <input type="password" id="secretKey" autocomplete="off" required />
+
+                <!-- Grouped exactly as the reader's Cloud Sync pane: the common
+                     fields above, everything unusual behind Advanced Settings. -->
+                <details class="advanced">
+                  <summary>Advanced Settings</summary>
+                  <label for="region">Region (auto for R2)</label>
+                  <input type="text" id="region" placeholder="auto" />
+
+                  <label for="rootPath">Sync root folder (&lt;root&gt;/Reader)</label>
+                  <input type="text" id="rootPath" placeholder="/" />
+                  <p class="hint">
+                    The <code>Reader</code> folder is appended to this, so <code>/</code> writes to
+                    <code>Reader/books/&lt;site&gt;/state.json</code> -- the same place the apps
+                    use.
+                  </p>
+                </details>
+              </div>
+
+              <div class="actions">
+                <!-- Disabled while sync is off, and while required fields are
+                     blank: the native screen does the same rather than failing on
+                     save. -->
+                <button class="primary" id="save">Save</button>
+                <span id="status"></span>
+              </div>
+              <p class="hint" id="missingHint" hidden></p>
+
+              <p class="hint" id="lastSync"></p>
+            </div>
+
+            <div class="panel" id="panel-backup" hidden>
+              <p class="lede">
+                Words are stored inside the extension. Uninstalling it deletes them, so export a
+                backup before removing the extension if you are not syncing.
+              </p>
+              <div class="actions">
+                <button id="export">Export JSON</button>
+                <button id="import">Import JSON…</button>
+                <input type="file" id="importFile" accept="application/json,.json" hidden />
+                <span id="backupStatus" class="hint"></span>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <script src="options.js"></script>
     <script type="module" src="wordbook-page.js"></script>
   </body>
 </html>

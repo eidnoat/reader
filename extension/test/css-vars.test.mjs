@@ -1,8 +1,8 @@
 // Every CSS variable a page uses must be defined on that page.
 //
 // The sync switch rendered as plain text because its track used
-// var(--border-strong), which options.html never defined -- the value was
-// copied from wordbook.html, which does. An undefined variable makes the whole
+// var(--border-strong), which the settings dialog page never defined -- the
+// value was copied from wordbook.html, which does. An undefined variable makes the whole
 // declaration invalid, so the element paints as if the rule were absent.
 
 import { test } from "node:test";
@@ -43,7 +43,7 @@ function definedVars(css) {
   return defined;
 }
 
-for (const file of ["options.html", "wordbook.html"]) {
+for (const file of ["wordbook.html"]) {
   test(`${file} defines every custom property it uses`, () => {
     const css = pageCss(file);
     const used = usedVars(css);
@@ -56,7 +56,7 @@ for (const file of ["options.html", "wordbook.html"]) {
 }
 
 test("the switch track is visible in both themes", () => {
-  const css = pageCss("options.html");
+  const css = pageCss("wordbook.html");
   // Either a defined variable or an explicit fallback; transparent was the bug.
   const track = css.match(/\.switch \.track \{([^}]*)\}/)[1];
   assert.match(track, /background:\s*var\(--border-strong,\s*var\(--border\)\)/);

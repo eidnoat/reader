@@ -1,4 +1,4 @@
-/** Settings page: reads and writes the sync configuration via the worker. */
+/** Settings dialog: reads and writes the sync configuration via the worker. */
 
 const FIELDS = ["endpoint", "region", "bucket", "rootPath", "accessKey", "secretKey"];
 
@@ -217,6 +217,10 @@ async function refresh() {
   lastSyncEl.textContent = describeLastSync(last);
   await refreshBanner();
 }
+
+// The vocabulary page calls this each time the dialog is opened, so a sync
+// that finished while it was closed is reflected in the form.
+window.refreshSettings = refresh;
 
 document.getElementById("save").addEventListener("click", async () => {
   const settings = readForm();

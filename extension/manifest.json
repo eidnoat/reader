@@ -38,10 +38,6 @@
       "all_frames": false
     }
   ],
-  "options_ui": {
-    "page": "src/options.html",
-    "open_in_tab": true
-  },
   "action": {
     "default_title": "Vocabulary book",
     "default_icon": {

@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const SRC = path.join(import.meta.dirname, "..", "src");
-const html = fs.readFileSync(path.join(SRC, "options.html"), "utf8");
+const html = fs.readFileSync(path.join(SRC, "wordbook.html"), "utf8");
 const page = fs.readFileSync(path.join(SRC, "options.js"), "utf8");
 const s3 = fs.readFileSync(path.join(SRC, "s3.js"), "utf8");
 const store = fs.readFileSync(path.join(SRC, "syncstore.js"), "utf8");

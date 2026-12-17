@@ -524,7 +524,30 @@ el("syncNow").addEventListener("click", async () => {
   }
 });
 
-el("settings").addEventListener("click", () => chrome.runtime.openOptionsPage());
+// Settings is a dialog inside this page rather than a separate tab. It is
+// rendered here (and wired by options.js) so opening it never navigates away
+// from the vocabulary list.
+const settingsModal = el("settingsModal");
+
+function openSettings() {
+  settingsModal.hidden = false;
+  if (typeof window.refreshSettings === "function") {
+    window.refreshSettings().catch(() => {});
+  }
+}
+
+function closeSettings() {
+  settingsModal.hidden = true;
+}
+
+el("settings").addEventListener("click", openSettings);
+el("settingsClose").addEventListener("click", closeSettings);
+settingsModal.addEventListener("click", (event) => {
+  if (event.target === settingsModal) closeSettings();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !settingsModal.hidden) closeSettings();
+});
 
 // Another tab changed the vocabulary.
 chrome.runtime.onMessage.addListener((message) => {
