@@ -76,7 +76,6 @@
 "library_load_failed_fmt" = "加载书架失败: %1$@";
 "library_sync_not_configured" = "请先在「设置 -> 云同步」中配置并启用同步";
 "library_sync_done_fmt" = "同步完成: 新增 %1$ld, 进度 ↑%2$ld ↓%3$ld";
-"library_sync_conflicts_fmt" = "，存在 %1$ld 个冲突请在云同步页确认";
 "library_sync_failures_fmt" = "，失败 %1$ld";
 "library_sync_failed_fmt" = "同步失败: %1$@";
 "library_unreadable_file" = "无法读取所选文件";

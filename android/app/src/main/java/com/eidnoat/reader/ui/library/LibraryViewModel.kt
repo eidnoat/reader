@@ -261,11 +261,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                                     res.booksAdded.toInt(),
                                     res.statesUploaded.toInt(),
                                     res.statesDownloaded.toInt(),
-                                ) + if (res.conflicts.isNotEmpty()) {
-                                    str(R.string.library_sync_conflicts_fmt, res.conflicts.size)
-                                } else {
-                                    ""
-                                } + if (res.failures.isNotEmpty()) {
+                                ) + if (res.failures.isNotEmpty()) {
                                     str(R.string.library_sync_failures_fmt, res.failures.size)
                                 } else {
                                     ""
@@ -348,11 +344,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                             res.booksAdded.toInt(),
                             res.statesUploaded.toInt(),
                             res.statesDownloaded.toInt(),
-                        ) + if (res.conflicts.isNotEmpty()) {
-                            str(R.string.library_sync_conflicts_fmt, res.conflicts.size)
-                        } else {
-                            ""
-                        } + if (res.failures.isNotEmpty()) {
+                        ) + if (res.failures.isNotEmpty()) {
                             str(R.string.library_sync_failures_fmt, res.failures.size)
                         } else {
                             ""

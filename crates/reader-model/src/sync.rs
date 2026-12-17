@@ -1,15 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ConflictPolicy {
-    #[default]
-    Silent,
-    Prompt,
-    Send,
-    Receive,
-}
-
 fn default_true() -> bool {
     true
 }
@@ -59,18 +49,6 @@ pub struct SyncConfig {
     pub s3_secret_key: String,
     #[serde(default = "default_true")]
     pub s3_path_style: bool,
-    pub sync_progress: bool,
-    #[serde(default = "default_true")]
-    pub sync_bookmarks: bool,
-    pub sync_notes: bool,
-    #[serde(default = "default_true")]
-    pub sync_shelf: bool,
-    /// Synchronize the vocabulary book (collected words and their sentences).
-    #[serde(default = "default_true")]
-    pub sync_vocabulary: bool,
-    pub sync_books: bool,
-    pub conflict_policy: ConflictPolicy,
-    pub device_id: String,
 }
 
 impl Default for SyncConfig {
@@ -84,14 +62,6 @@ impl Default for SyncConfig {
             s3_access_key: String::new(),
             s3_secret_key: String::new(),
             s3_path_style: true,
-            sync_progress: true,
-            sync_bookmarks: true,
-            sync_notes: true,
-            sync_shelf: true,
-            sync_vocabulary: true,
-            sync_books: true,
-            conflict_policy: Default::default(),
-            device_id: String::new(),
         }
     }
 }

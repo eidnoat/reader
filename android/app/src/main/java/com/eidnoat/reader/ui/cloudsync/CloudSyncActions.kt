@@ -261,13 +261,6 @@ object CloudSyncActions {
         s3AccessKey = "",
         s3SecretKey = "",
         s3PathStyle = true,
-        syncProgress = true,
-        syncBookmarks = true,
-        syncNotes = true,
-        syncShelf = true,
-        syncVocabulary = true,
-        syncBooks = true,
-        conflictPolicy = "silent",
     )
 
     fun isSyncConfigured(cfg: SyncConfigDto): Boolean =

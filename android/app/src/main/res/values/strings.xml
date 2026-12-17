@@ -40,7 +40,6 @@
     <string name="library_load_failed_fmt">Failed to load library: %1$s</string>
     <string name="library_sync_not_configured">Please configure and enable Cloud Sync in Settings first</string>
     <string name="library_sync_done_fmt">Sync complete: %1$d added, progress ↑%2$d ↓%3$d</string>
-    <string name="library_sync_conflicts_fmt">, %1$d conflict(s) pending resolution in Cloud Sync</string>
     <string name="library_sync_failures_fmt">, %1$d failed</string>
     <string name="library_sync_failed_fmt">Sync failed: %1$s</string>
     <string name="library_unreadable_file">Unable to read selected file</string>

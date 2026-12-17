@@ -9,13 +9,12 @@ pub use engine::{
     delete_remote_book_with_locks, download_book, download_book_with_client,
     download_book_with_progress, download_book_with_progress_cancellable, download_to,
     download_to_with_client, list_pending_cloud_deletes, list_pending_cloud_state_resets, read_log,
-    remove_pending_cloud_delete, remove_pending_cloud_state_reset, resolve_conflict,
-    resolve_conflict_with_client, resolve_conflict_with_locks, sync_all, sync_all_with_client,
+    remove_pending_cloud_delete, remove_pending_cloud_state_reset, sync_all, sync_all_with_client,
     sync_all_with_locks, sync_all_with_translation, sync_book_state, sync_book_state_with_client,
     sync_book_state_with_locks, sync_library_changes, sync_library_changes_with_client,
     sync_library_changes_with_locks, sync_library_changes_with_translation,
     sync_translation_config, sync_translation_config_with_client, sync_vocab_status,
-    sync_vocab_status_with_client, test_connection, BookStateLocks, ProgressConflict, SyncOutcome,
+    sync_vocab_status_with_client, test_connection, BookStateLocks, SyncOutcome,
 };
 pub use translation::{
     decrypt_translation_secrets, derive_sync_key_from_passphrase, derive_sync_key_with_salt,
@@ -240,20 +239,12 @@ pub fn default_voice_hint() -> TtsVoice {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reader_model::ConflictPolicy;
 
     #[test]
     fn builds_independent_reader_sync_path() {
         let cfg = SyncConfig {
             enabled: true,
             root_path: "/books/".into(),
-            sync_progress: true,
-            sync_bookmarks: true,
-            sync_notes: true,
-            sync_shelf: true,
-            sync_books: true,
-            conflict_policy: ConflictPolicy::Silent,
-            device_id: "d1".into(),
             ..SyncConfig::default()
         };
         assert_eq!(build_sync_base_path(&cfg), "/books/Reader");

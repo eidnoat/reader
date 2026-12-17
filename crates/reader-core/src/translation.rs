@@ -497,7 +497,6 @@ impl AppCore {
             .library_sync_mutex
             .lock()
             .map_err(|_| ReaderError::Storage("library sync mutex poisoned".to_string()))?;
-        let cfg = self.sync_with_device(cfg)?;
         let client = self.get_or_create_sync_client(&cfg)?;
         let ctx = secrets.map(|s| (s, sync_key_b64.unwrap_or(""), sync_salt_b64.unwrap_or("")));
         reader_sync::sync_all_with_translation(
@@ -521,7 +520,6 @@ impl AppCore {
             .library_sync_mutex
             .lock()
             .map_err(|_| ReaderError::Storage("library sync mutex poisoned".to_string()))?;
-        let cfg = self.sync_with_device(cfg)?;
         let client = self.get_or_create_sync_client(&cfg)?;
         let ctx = secrets.map(|s| (s, sync_key_b64.unwrap_or(""), sync_salt_b64.unwrap_or("")));
         reader_sync::sync_library_changes_with_translation(
@@ -541,7 +539,6 @@ impl AppCore {
         sync_key_b64: Option<&str>,
         sync_salt_b64: Option<&str>,
     ) -> ReaderResult<SyncOutcome> {
-        let cfg = self.sync_with_device(cfg)?;
         let client = self.get_or_create_sync_client(&cfg)?;
         reader_sync::sync_translation_config_with_client(
             &self.storage,

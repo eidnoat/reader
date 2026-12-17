@@ -2029,24 +2029,9 @@ const SYNC_CONFIG_KEY: &str = "cloud_sync.config";
 const LEGACY_WEBDAV_CONFIG_KEY: &str = "webdav.config";
 
 impl AppCore {
-    fn sync_with_device(&self, mut cfg: SyncConfig) -> ReaderResult<SyncConfig> {
-        cfg.device_id = self.get_or_create_device_id()?;
-        Ok(cfg)
-    }
-
     /// Persist cloud sync settings. Plaintext secrets are never stored here.
     pub fn save_sync_settings(&self, mut cfg: SyncConfig) -> ReaderResult<()> {
         cfg.s3_secret_key = String::new();
-        cfg.device_id = String::new();
-        cfg.sync_progress = true;
-        cfg.sync_bookmarks = true;
-        cfg.sync_notes = true;
-        cfg.sync_shelf = true;
-        // Vocabulary always syncs: the toggle is gone from every client and the
-        // field stays so stored configurations keep deserializing.
-        cfg.sync_vocabulary = true;
-        cfg.sync_books = true;
-        cfg.conflict_policy = reader_model::ConflictPolicy::Silent;
         self.storage
             .set_sync_kv(SYNC_CONFIG_KEY, &serde_json::to_string(&cfg)?)?;
         self.storage.delete_sync_kv(LEGACY_WEBDAV_CONFIG_KEY)
@@ -2090,20 +2075,11 @@ impl AppCore {
                 None => None,
             },
         };
-        let mut cfg: SyncConfig = match raw {
+        let cfg: SyncConfig = match raw {
             Some(s) => serde_json::from_str(&s)?,
             None => SyncConfig::default(),
         };
-        cfg.sync_progress = true;
-        cfg.sync_bookmarks = true;
-        cfg.sync_notes = true;
-        cfg.sync_shelf = true;
-        // A configuration saved while the toggle existed may still say false;
-        // treat it as on, so vocabulary sync cannot be left silently disabled.
-        cfg.sync_vocabulary = true;
-        cfg.sync_books = true;
-        cfg.conflict_policy = reader_model::ConflictPolicy::Silent;
-        self.sync_with_device(cfg)
+        Ok(cfg)
     }
 
     pub fn get_sync_logs(&self) -> Vec<String> {
@@ -2138,7 +2114,6 @@ impl AppCore {
             .library_sync_mutex
             .lock()
             .map_err(|_| ReaderError::Storage("library sync mutex poisoned".to_string()))?;
-        let cfg = self.sync_with_device(cfg)?;
         let client = self.get_or_create_sync_client(&cfg)?;
         match reader_sync::sync_all_with_locks(
             &self.storage,
@@ -2160,7 +2135,6 @@ impl AppCore {
             .library_sync_mutex
             .lock()
             .map_err(|_| ReaderError::Storage("library sync mutex poisoned".to_string()))?;
-        let cfg = self.sync_with_device(cfg)?;
         let client = self.get_or_create_sync_client(&cfg)?;
         match reader_sync::sync_library_changes_with_locks(
             &self.storage,
@@ -2180,9 +2154,7 @@ impl AppCore {
             // this device. Bump the version after a successful sync so open
             // readers re-fetch the marker lexicon; the extra bump costs nothing
             // because renderers only redraw on a value change.
-            if cfg.sync_vocabulary {
-                self.bump_vocab_version();
-            }
+            self.bump_vocab_version();
         })
     }
 
@@ -2191,7 +2163,6 @@ impl AppCore {
         cfg: SyncConfig,
         book_id: &str,
     ) -> ReaderResult<reader_sync::SyncOutcome> {
-        let cfg = self.sync_with_device(cfg)?;
         let client = self.get_or_create_sync_client(&cfg)?;
         let outcome = reader_sync::sync_book_state_with_locks(
             &self.storage,
@@ -2200,19 +2171,14 @@ impl AppCore {
             book_id,
             Some(&self.book_state_locks),
         )?;
-        if cfg.sync_vocabulary {
-            self.bump_vocab_version();
-        }
+        self.bump_vocab_version();
         Ok(outcome)
     }
 
     pub fn sync_cloud_vocab_status(&self, cfg: SyncConfig) -> ReaderResult<()> {
-        let cfg = self.sync_with_device(cfg)?;
         let client = self.get_or_create_sync_client(&cfg)?;
         reader_sync::sync_vocab_status_with_client(&self.storage, &cfg, &client)?;
-        if cfg.sync_vocabulary {
-            self.bump_vocab_version();
-        }
+        self.bump_vocab_version();
         Ok(())
     }
 
@@ -2221,31 +2187,12 @@ impl AppCore {
             .library_sync_mutex
             .lock()
             .map_err(|_| ReaderError::Storage("library sync mutex poisoned".to_string()))?;
-        let cfg = self.sync_with_device(cfg)?;
         let client = self.get_or_create_sync_client(&cfg)?;
         reader_sync::delete_remote_book_with_locks(
             &self.storage,
             &cfg,
             &client,
             book_id,
-            Some(&self.book_state_locks),
-        )
-    }
-
-    pub fn resolve_sync_conflict(
-        &self,
-        cfg: SyncConfig,
-        book_id: &str,
-        use_remote: bool,
-    ) -> ReaderResult<()> {
-        let cfg = self.sync_with_device(cfg)?;
-        let client = self.get_or_create_sync_client(&cfg)?;
-        reader_sync::resolve_conflict_with_locks(
-            &self.storage,
-            &cfg,
-            &client,
-            book_id,
-            use_remote,
             Some(&self.book_state_locks),
         )
     }
@@ -2297,7 +2244,6 @@ impl AppCore {
             book_id: book_id.to_string(),
         };
 
-        let cfg = self.sync_with_device(cfg)?;
         let client = self.get_or_create_sync_client(&cfg)?;
         let local_path = reader_sync::download_book_with_client(
             &self.storage,
@@ -2714,30 +2660,33 @@ mod tests {
     }
 
     #[test]
-    fn sync_settings_always_keep_vocabulary_sync_on() {
-        let root = test_root("sync_vocab_always_on");
+    fn saved_sync_settings_omit_removed_fields() {
+        let root = test_root("saved_sync_omit_removed");
         let _ = std::fs::remove_dir_all(&root);
         let core = AppCore::open(root.join("data"), root.join("cache"), None).unwrap();
 
-        // Saving a configuration with the flag off stores it as on: the toggle is
-        // gone from every client.
         let cfg = reader_model::SyncConfig {
-            sync_vocabulary: false,
+            enabled: true,
+            s3_endpoint: "https://s3.example.com".into(),
+            s3_access_key: "ak".into(),
             ..Default::default()
         };
         core.save_sync_settings(cfg).unwrap();
-        assert!(core.load_sync_settings().unwrap().sync_vocabulary);
-
-        // A configuration an older build wrote with the flag off is also read as
-        // on, so vocabulary sync cannot stay silently disabled after the upgrade.
-        let stale = reader_model::SyncConfig {
-            sync_vocabulary: false,
-            ..Default::default()
-        };
-        core.storage
-            .set_sync_kv(SYNC_CONFIG_KEY, &serde_json::to_string(&stale).unwrap())
-            .unwrap();
-        assert!(core.load_sync_settings().unwrap().sync_vocabulary);
+        let raw = core.storage.get_sync_kv(SYNC_CONFIG_KEY).unwrap().unwrap();
+        for legacy_key in [
+            "syncProgress",
+            "syncBookmarks",
+            "syncNotes",
+            "syncShelf",
+            "syncVocabulary",
+            "syncBooks",
+            "conflictPolicy",
+        ] {
+            assert!(
+                !raw.contains(legacy_key),
+                "unexpected legacy key {legacy_key}: {raw}"
+            );
+        }
 
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -3557,12 +3506,6 @@ mod tests {
             s3_access_key: "ak".into(),
             s3_secret_key: "sk".into(),
             root_path: "/sync".into(),
-            sync_progress: true,
-            sync_bookmarks: true,
-            sync_notes: true,
-            sync_shelf: true,
-            sync_books: true,
-            conflict_policy: reader_model::ConflictPolicy::Silent,
             ..SyncConfig::default()
         };
 

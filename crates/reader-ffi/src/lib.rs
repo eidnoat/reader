@@ -1289,14 +1289,6 @@ pub struct SyncConfigDto {
     pub s3_access_key: String,
     pub s3_secret_key: String,
     pub s3_path_style: bool,
-    pub sync_progress: bool,
-    pub sync_bookmarks: bool,
-    pub sync_notes: bool,
-    pub sync_shelf: bool,
-    pub sync_vocabulary: bool,
-    pub sync_books: bool,
-    /// "silent" | "prompt" | "send" | "receive"
-    pub conflict_policy: String,
 }
 
 impl From<reader_model::SyncConfig> for SyncConfigDto {
@@ -1310,19 +1302,6 @@ impl From<reader_model::SyncConfig> for SyncConfigDto {
             s3_access_key: c.s3_access_key,
             s3_secret_key: c.s3_secret_key,
             s3_path_style: c.s3_path_style,
-            sync_progress: c.sync_progress,
-            sync_bookmarks: c.sync_bookmarks,
-            sync_notes: c.sync_notes,
-            sync_shelf: c.sync_shelf,
-            sync_vocabulary: c.sync_vocabulary,
-            sync_books: c.sync_books,
-            conflict_policy: match c.conflict_policy {
-                reader_model::ConflictPolicy::Silent => "silent",
-                reader_model::ConflictPolicy::Prompt => "prompt",
-                reader_model::ConflictPolicy::Send => "send",
-                reader_model::ConflictPolicy::Receive => "receive",
-            }
-            .to_string(),
         }
     }
 }
@@ -1338,29 +1317,8 @@ impl From<SyncConfigDto> for reader_model::SyncConfig {
             s3_access_key: c.s3_access_key,
             s3_secret_key: c.s3_secret_key,
             s3_path_style: c.s3_path_style,
-            sync_progress: c.sync_progress,
-            sync_bookmarks: c.sync_bookmarks,
-            sync_notes: c.sync_notes,
-            sync_shelf: c.sync_shelf,
-            sync_vocabulary: c.sync_vocabulary,
-            sync_books: c.sync_books,
-            conflict_policy: match c.conflict_policy.as_str() {
-                "prompt" => reader_model::ConflictPolicy::Prompt,
-                "send" => reader_model::ConflictPolicy::Send,
-                "receive" => reader_model::ConflictPolicy::Receive,
-                _ => reader_model::ConflictPolicy::Silent,
-            },
-            device_id: String::new(),
         }
     }
-}
-
-#[derive(Debug, Clone, uniffi::Record)]
-pub struct ProgressConflictDto {
-    pub book_id: String,
-    pub title: String,
-    pub local: BookProgressDto,
-    pub remote: BookProgressDto,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -1374,7 +1332,6 @@ pub struct SyncOutcomeDto {
     pub files_uploaded: u32,
     pub covers_synced: u32,
     pub failures: Vec<String>,
-    pub conflicts: Vec<ProgressConflictDto>,
     pub translation_config_synced: bool,
     pub translation_needs_unlock: bool,
     pub translation_cleared_from_remote: bool,
@@ -1433,16 +1390,6 @@ impl ReaderEngine {
 
     pub async fn sync_cloud_vocab_status(&self, cfg: SyncConfigDto) -> Result<(), FfiError> {
         self.blocking(move |core| core.sync_cloud_vocab_status(cfg.into()))
-            .await
-    }
-
-    pub async fn resolve_sync_conflict(
-        &self,
-        cfg: SyncConfigDto,
-        book_id: String,
-        use_remote: bool,
-    ) -> Result<(), FfiError> {
-        self.blocking(move |core| core.resolve_sync_conflict(cfg.into(), &book_id, use_remote))
             .await
     }
 
@@ -1598,16 +1545,6 @@ fn sync_outcome_to_dto(o: reader_core::SyncOutcome) -> SyncOutcomeDto {
         files_uploaded: r.files_uploaded,
         covers_synced: r.covers_synced,
         failures: r.failures,
-        conflicts: o
-            .conflicts
-            .into_iter()
-            .map(|c| ProgressConflictDto {
-                book_id: c.book_id,
-                title: c.title,
-                local: c.local.into(),
-                remote: c.remote.into(),
-            })
-            .collect(),
         translation_config_synced: o.translation_config_synced,
         translation_needs_unlock: o.translation_needs_unlock,
         translation_cleared_from_remote: o.translation_cleared_from_remote,

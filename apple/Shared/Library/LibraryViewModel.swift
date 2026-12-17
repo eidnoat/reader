@@ -302,9 +302,6 @@ final class LibraryViewModel: ObservableObject {
                     Int(res.statesUploaded),
                     Int(res.statesDownloaded)
                 )
-                if !res.conflicts.isEmpty {
-                    msg += L10n.format("library_sync_conflicts_fmt", res.conflicts.count)
-                }
                 if !res.failures.isEmpty {
                     msg += L10n.format("library_sync_failures_fmt", res.failures.count)
                 }
@@ -334,9 +331,6 @@ final class LibraryViewModel: ObservableObject {
                     Int(res.statesUploaded),
                     Int(res.statesDownloaded)
                 )
-                if !res.conflicts.isEmpty {
-                    msg += L10n.format("library_sync_conflicts_fmt", res.conflicts.count)
-                }
                 if !res.failures.isEmpty {
                     msg += L10n.format("library_sync_failures_fmt", res.failures.count)
                 }

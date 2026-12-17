@@ -76,7 +76,6 @@
 "library_load_failed_fmt" = "Failed to load library: %1$@";
 "library_sync_not_configured" = "Please configure and enable Cloud Sync in Settings first";
 "library_sync_done_fmt" = "Sync complete: %1$ld added, progress ↑%2$ld ↓%3$ld";
-"library_sync_conflicts_fmt" = ", %1$ld conflict(s) pending resolution in Cloud Sync";
 "library_sync_failures_fmt" = ", %1$ld failed";
 "library_sync_failed_fmt" = "Sync failed: %1$@";
 "library_unreadable_file" = "Unable to read selected file";

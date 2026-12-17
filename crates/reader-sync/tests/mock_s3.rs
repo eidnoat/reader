@@ -3,7 +3,7 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
-use reader_model::{Book, BookFormat, BookProgress, ConflictPolicy, ReadingStatus, SyncConfig};
+use reader_model::{Book, BookFormat, BookProgress, ReadingStatus, SyncConfig};
 use reader_storage::Storage;
 
 #[derive(Default)]
@@ -252,22 +252,16 @@ fn start_s3_mock_server(
     (format!("http://127.0.0.1:{port}"), log)
 }
 
-fn cfg(url: &str, device: &str, policy: ConflictPolicy) -> SyncConfig {
+fn cfg(url: &str, _device: &str) -> SyncConfig {
     SyncConfig {
         enabled: true,
         s3_endpoint: url.into(),
+        s3_region: "auto".into(),
         s3_bucket: "reader".into(),
         s3_access_key: "ak".into(),
         s3_secret_key: "sk".into(),
+        s3_path_style: true,
         root_path: "/sync".into(),
-        sync_progress: true,
-        sync_bookmarks: true,
-        sync_notes: true,
-        sync_shelf: true,
-        sync_books: true,
-        conflict_policy: policy,
-        device_id: device.into(),
-        ..SyncConfig::default()
     }
 }
 
@@ -330,8 +324,8 @@ fn two_device_roundtrip_with_subpath() {
         .unwrap();
     a.upsert_progress(&progress("bk1", 0.3, 100, "A")).unwrap();
 
-    let ca = cfg(&url, "A", ConflictPolicy::Silent);
-    let cb = cfg(&url, "B", ConflictPolicy::Silent);
+    let ca = cfg(&url, "A");
+    let cb = cfg(&url, "B");
     reader_sync::test_connection(&ca).unwrap();
 
     let ra = reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
@@ -363,32 +357,40 @@ fn two_device_roundtrip_with_subpath() {
 }
 
 #[test]
-fn prompt_policy_reports_conflict_and_resolves() {
+fn silent_progress_conflict_prefers_newer_then_farther_progress() {
     let url = start_server();
-    let dir_a = tmp("pa");
-    let dir_b = tmp("pb");
-    let file_a = dir_a.join("book.txt");
-    std::fs::write(&file_a, b"hello").unwrap();
+    let dir_a = tmp("lww_a");
+    let dir_b = tmp("lww_b");
+    let file_a = dir_a.join("b.txt");
+    std::fs::write(&file_a, b"text").unwrap();
+
     let a = Storage::open_in_memory().unwrap();
     let b = Storage::open_in_memory().unwrap();
-    a.upsert_book(&book("bk2", file_a.to_str().unwrap()))
+    a.upsert_book(&book("bk_lww", file_a.to_str().unwrap()))
         .unwrap();
-    a.upsert_progress(&progress("bk2", 0.1, 100, "A")).unwrap();
-    let ca = cfg(&url, "A", ConflictPolicy::Prompt);
-    let cb = cfg(&url, "B", ConflictPolicy::Prompt);
+    let ca = cfg(&url, "A");
+    let cb = cfg(&url, "B");
+    a.upsert_progress(&progress("bk_lww", 0.1, 100, "A"))
+        .unwrap();
     reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
     reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
 
-    // A moves ahead and uploads; B has an older, different local position.
-    a.upsert_progress(&progress("bk2", 0.9, 300, "A")).unwrap();
+    // Newer remote timestamp wins over older local progress.
+    b.upsert_progress(&progress("bk_lww", 0.2, 150, "B"))
+        .unwrap();
+    a.upsert_progress(&progress("bk_lww", 0.9, 300, "A"))
+        .unwrap();
     reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
-    b.upsert_progress(&progress("bk2", 0.2, 150, "B")).unwrap();
-    let rb = reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
-    assert_eq!(rb.conflicts.len(), 1);
-    assert!((b.get_progress("bk2").unwrap().unwrap().fraction - 0.2).abs() < 1e-9);
+    reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
+    assert!((b.get_progress("bk_lww").unwrap().unwrap().fraction - 0.9).abs() < 1e-9);
 
-    reader_sync::resolve_conflict(&b, &cb, "bk2", true).unwrap();
-    assert!((b.get_progress("bk2").unwrap().unwrap().fraction - 0.9).abs() < 1e-9);
+    // Equal timestamps keep the farther progress (remote 0.9 >= local 0.4).
+    b.upsert_progress(&progress("bk_lww", 0.4, 300, "B"))
+        .unwrap();
+    reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
+    assert!((b.get_progress("bk_lww").unwrap().unwrap().fraction - 0.9).abs() < 1e-9);
+    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+    assert!((a.get_progress("bk_lww").unwrap().unwrap().fraction - 0.9).abs() < 1e-9);
 }
 
 #[test]
@@ -429,8 +431,8 @@ fn syncs_status_group_cover_and_note_tombstones() {
     })
     .unwrap();
 
-    let ca = cfg(&url, "A", ConflictPolicy::Silent);
-    let cb = cfg(&url, "B", ConflictPolicy::Silent);
+    let ca = cfg(&url, "A");
+    let cb = cfg(&url, "B");
     let ra = reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
     assert_eq!(ra.result.covers_synced, 1);
 
@@ -480,8 +482,8 @@ fn local_delete_keeps_cloud_and_cloud_delete_propagates_tombstone() {
     a.upsert_book(&book("bk_queued", file_queued.to_str().unwrap()))
         .unwrap();
 
-    let ca = cfg(&url, "A", ConflictPolicy::Silent);
-    let cb = cfg(&url, "B", ConflictPolicy::Silent);
+    let ca = cfg(&url, "A");
+    let cb = cfg(&url, "B");
     assert_eq!(
         reader_sync::sync_all(&a, &ca, &dir_a)
             .unwrap()
@@ -542,32 +544,23 @@ fn local_delete_keeps_cloud_and_cloud_delete_propagates_tombstone() {
 }
 
 #[test]
-fn corrupt_index_errors_and_sync_books_false_skips_remote_only() {
+fn corrupt_index_errors_loudly() {
     let url = start_server();
     let dir_a = tmp("err_a");
-    let dir_b = tmp("err_b");
     let file_a = dir_a.join("b.txt");
     std::fs::write(&file_a, b"abc").unwrap();
 
     let a = Storage::open_in_memory().unwrap();
-    let b = Storage::open_in_memory().unwrap();
     a.upsert_book(&book("bk_x", file_a.to_str().unwrap()))
         .unwrap();
 
-    let ca = cfg(&url, "A", ConflictPolicy::Silent);
+    let ca = cfg(&url, "A");
     reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
     reader_sync::test_connection(&SyncConfig {
         root_path: "/not-created-yet".into(),
         ..ca.clone()
     })
     .unwrap();
-
-    // Device B with sync_books = false does not import remote-only books.
-    let mut cb = cfg(&url, "B", ConflictPolicy::Silent);
-    cb.sync_books = false;
-    let rb = reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
-    assert_eq!(rb.result.books_added, 0);
-    assert!(b.get_book("bk_x").unwrap().is_none());
 
     // Corrupt index.json fails loudly instead of wiping remote index.
     let corrupt_path = dir_a.join("corrupt.bin");
@@ -596,7 +589,7 @@ fn delete_local_and_cloud_then_reimport_does_not_restore_old_progress() {
     a.upsert_progress(&progress("bk_reimp", 0.72, 1000, "A"))
         .unwrap();
 
-    let ca = cfg(&url, "A", ConflictPolicy::Silent);
+    let ca = cfg(&url, "A");
     reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
 
     // Online local+cloud delete + purge, then re-import same book_id cleanly -> must stay at 0.0 even after sync.
@@ -704,8 +697,8 @@ fn syncs_bookshelf_group_without_syncing_shelf_selection() {
     })
     .unwrap();
 
-    let ca = cfg(&url, "A", ConflictPolicy::Silent);
-    let cb = cfg(&url, "B", ConflictPolicy::Silent);
+    let ca = cfg(&url, "A");
+    let cb = cfg(&url, "B");
     reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
     reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
     assert_eq!(
@@ -746,30 +739,6 @@ fn syncs_bookshelf_group_without_syncing_shelf_selection() {
     let synced_a = a.get_book("bk_shelf").unwrap().unwrap();
     assert_eq!(synced_a.group_name.as_deref(), Some("科幻"));
     assert_eq!(synced_a.description.as_deref(), Some("修订后的云同步简介"));
-
-    // sync_shelf = false leaves local group untouched.
-    let mut ca_off = ca.clone();
-    ca_off.sync_shelf = false;
-    b.update_book_metadata(
-        "bk_shelf",
-        "Hello",
-        "A",
-        Some("不应覆盖的简介"),
-        Some("历史"),
-        ReadingStatus::Unread,
-        20_000,
-    )
-    .unwrap();
-    reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
-    reader_sync::sync_all(&a, &ca_off, &dir_a).unwrap();
-    assert_eq!(
-        a.get_book("bk_shelf")
-            .unwrap()
-            .unwrap()
-            .group_name
-            .as_deref(),
-        Some("科幻")
-    );
 }
 
 #[test]
@@ -786,8 +755,8 @@ fn syncs_bookmarks_independently_and_dedupes_same_location() {
     a.upsert_book(&book("bk_bm", file_a.to_str().unwrap()))
         .unwrap();
 
-    let ca = cfg(&url, "A", ConflictPolicy::Silent);
-    let cb = cfg(&url, "B", ConflictPolicy::Silent);
+    let ca = cfg(&url, "A");
+    let cb = cfg(&url, "B");
     reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
     reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
 
@@ -805,10 +774,7 @@ fn syncs_bookmarks_independently_and_dedupes_same_location() {
     b.upsert_note(&note("bm_b1", "bk_bm", NoteType::Bookmark, "char:10", 200))
         .unwrap();
 
-    // A syncs with notes disabled: only the bookmark travels.
-    let mut ca_bm_only = ca.clone();
-    ca_bm_only.sync_notes = false;
-    reader_sync::sync_all(&a, &ca_bm_only, &dir_a).unwrap();
+    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
     reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
     reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
 
@@ -851,32 +817,15 @@ fn syncs_bookmarks_independently_and_dedupes_same_location() {
         .unwrap()
         .iter()
         .all(|n| n.note_type != NoteType::Bookmark));
-
-    // sync_bookmarks = false leaves bookmarks local.
-    let mut cb_off = cb.clone();
-    cb_off.sync_bookmarks = false;
-    b.upsert_note(&note(
-        "bm_b2",
-        "bk_bm",
-        NoteType::Bookmark,
-        "char:99",
-        60_000,
-    ))
-    .unwrap();
-    reader_sync::sync_all(&b, &cb_off, &dir_b).unwrap();
-    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
-    assert!(a
-        .list_notes("bk_bm", false)
-        .unwrap()
-        .iter()
-        .all(|n| n.note_id != "bm_b2"));
 }
 
 #[test]
-fn legacy_sync_config_defaults_new_sync_flags_to_true() {
-    let json = r#"{"enabled":true,"serverUrl":"u","username":"x","password":"","rootPath":"/","syncProgress":true,"syncNotes":false,"syncBooks":true,"conflictPolicy":"silent","deviceId":""}"#;
+fn legacy_sync_config_ignores_removed_fields() {
+    let json = r#"{"enabled":true,"serverUrl":"u","username":"x","password":"","rootPath":"/","syncProgress":true,"syncNotes":false,"syncBooks":true,"conflictPolicy":"prompt","deviceId":"d1"}"#;
     let c: SyncConfig = serde_json::from_str(json).unwrap();
-    assert!(c.sync_bookmarks && c.sync_shelf && !c.sync_notes);
+    assert!(c.enabled);
+    assert_eq!(c.root_path, "/");
+    assert_eq!(c.s3_region, "auto");
 }
 
 #[test]
@@ -893,8 +842,8 @@ fn sync_book_state_syncs_single_book_without_touching_others() {
 
     let a = Storage::open_in_memory().unwrap();
     let b = Storage::open_in_memory().unwrap();
-    let ca = cfg(&url, "devA", ConflictPolicy::Silent);
-    let cb = cfg(&url, "devB", ConflictPolicy::Silent);
+    let ca = cfg(&url, "devA");
+    let cb = cfg(&url, "devB");
 
     a.upsert_book(&book("bk1", file_a1.to_str().unwrap()))
         .unwrap();
@@ -969,7 +918,7 @@ fn etag_304_skips_unchanged_and_handles_local_edits() {
     let url = start_server();
     let dir_a = tmp("etag_a");
     let a = Storage::open(&dir_a.join("reader.db")).unwrap();
-    let ca = cfg(&url, "devA", ConflictPolicy::Silent);
+    let ca = cfg(&url, "devA");
 
     let file1 = dir_a.join("books/b1.epub");
     let file2 = dir_a.join("books/b2.epub");
@@ -1027,8 +976,8 @@ fn concurrent_multi_book_sync_and_streaming_download() {
     let dir_b = tmp("conc_b");
     let a = Storage::open(&dir_a.join("reader.db")).unwrap();
     let b = Storage::open(&dir_b.join("reader.db")).unwrap();
-    let ca = cfg(&url, "devA", ConflictPolicy::Silent);
-    let cb = cfg(&url, "devB", ConflictPolicy::Silent);
+    let ca = cfg(&url, "devA");
+    let cb = cfg(&url, "devB");
 
     std::fs::create_dir_all(dir_a.join("books")).unwrap();
     std::fs::create_dir_all(dir_a.join("covers")).unwrap();
@@ -1093,63 +1042,7 @@ fn concurrent_multi_book_sync_and_streaming_download() {
     assert!(!dir_b.join("books/bk_05.epub.part").exists());
 }
 
-#[test]
-fn prompt_conflict_persists_across_304_syncs_until_resolved() {
-    let url = start_server();
-    let dir_a = tmp("prompt_304_a");
-    let dir_b = tmp("prompt_304_b");
-    let file_a = dir_a.join("b.txt");
-    std::fs::write(&file_a, b"text").unwrap();
-
-    let a = Storage::open(&dir_a.join("reader.db")).unwrap();
-    let b = Storage::open(&dir_b.join("reader.db")).unwrap();
-    let ca = cfg(&url, "devA", ConflictPolicy::Prompt);
-    let cb = cfg(&url, "devB", ConflictPolicy::Prompt);
-
-    a.upsert_book(&book("bk_p", file_a.to_str().unwrap()))
-        .unwrap();
-    a.upsert_progress(&BookProgress {
-        book_id: "bk_p".into(),
-        section_index: 1,
-        locator: "loc-1".into(),
-        fraction: 0.1,
-        page_current: 1,
-        page_total: 10,
-        updated_at: 1000,
-        device_id: "devA".into(),
-    })
-    .unwrap();
-    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
-    reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
-
-    // Device B reads to 50% and uploads.
-    b.upsert_progress(&BookProgress {
-        book_id: "bk_p".into(),
-        section_index: 5,
-        locator: "loc-5".into(),
-        fraction: 0.5,
-        page_current: 5,
-        page_total: 10,
-        updated_at: 2000,
-        device_id: "devB".into(),
-    })
-    .unwrap();
-    reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
-
-    // Device A syncs without resolving -> conflict must still be reported on repeated syncs.
-    let c1 = reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
-    assert_eq!(c1.conflicts.len(), 1);
-    let c2 = reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
-    assert_eq!(c2.conflicts.len(), 1);
-
-    // Resolve using remote -> next sync has zero conflicts.
-    reader_sync::resolve_conflict(&a, &ca, "bk_p", true).unwrap();
-    let c3 = reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
-    assert!(c3.conflicts.is_empty());
-    assert!((a.get_progress("bk_p").unwrap().unwrap().fraction - 0.5).abs() < 1e-6);
-}
-
-fn s3_cfg(endpoint: &str, bucket: &str, device: &str, policy: ConflictPolicy) -> SyncConfig {
+fn s3_cfg(endpoint: &str, bucket: &str, _device: &str) -> SyncConfig {
     SyncConfig {
         enabled: true,
         s3_endpoint: endpoint.into(),
@@ -1159,14 +1052,6 @@ fn s3_cfg(endpoint: &str, bucket: &str, device: &str, policy: ConflictPolicy) ->
         s3_secret_key: "sk".into(),
         s3_path_style: true,
         root_path: "/sync".into(),
-        sync_progress: true,
-        sync_bookmarks: true,
-        sync_notes: true,
-        sync_shelf: true,
-        sync_books: true,
-        conflict_policy: policy,
-        device_id: device.into(),
-        ..SyncConfig::default()
     }
 }
 
@@ -1186,8 +1071,8 @@ fn s3_sync_book_state_works_and_skips_incomplete_config() {
     a.upsert_progress(&progress("bk_s3", 0.15, 100, "A"))
         .unwrap();
 
-    let ca = s3_cfg(&endpoint, bucket, "A", ConflictPolicy::Silent);
-    let cb = s3_cfg(&endpoint, bucket, "B", ConflictPolicy::Silent);
+    let ca = s3_cfg(&endpoint, bucket, "A");
+    let cb = s3_cfg(&endpoint, bucket, "B");
     reader_sync::test_connection(&ca).unwrap();
 
     let up = reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
@@ -1236,8 +1121,8 @@ fn cover_gets_avoided_when_unused_and_delete_remote_updates_index_cache() {
 
     let a = Storage::open_in_memory().unwrap();
     let b = Storage::open_in_memory().unwrap();
-    let ca = cfg(&url, "devA", ConflictPolicy::Silent);
-    let cb = cfg(&url, "devB", ConflictPolicy::Silent);
+    let ca = cfg(&url, "devA");
+    let cb = cfg(&url, "devB");
 
     let bk_nocover = book("bk_nocover", file_nocover.to_str().unwrap());
     let mut bk_cover = book("bk_cover", file_cover.to_str().unwrap());
@@ -1341,8 +1226,8 @@ fn note_only_sync_hits_304_fast_path_and_handles_missing_put_etag() {
 
     let a = Storage::open_in_memory().unwrap();
     let b = Storage::open_in_memory().unwrap();
-    let ca = cfg(&url, "devA", ConflictPolicy::Silent);
-    let cb = cfg(&url, "devB", ConflictPolicy::Silent);
+    let ca = cfg(&url, "devA");
+    let cb = cfg(&url, "devB");
 
     a.upsert_book(&book("bk_n", file_a.to_str().unwrap()))
         .unwrap();
@@ -1397,7 +1282,7 @@ fn note_only_sync_hits_304_fast_path_and_handles_missing_put_etag() {
     let file_c = dir_c.join("book.txt");
     std::fs::write(&file_c, b"no put etag").unwrap();
     let c = Storage::open_in_memory().unwrap();
-    let cc = cfg(&url_no_put_etag, "devC", ConflictPolicy::Silent);
+    let cc = cfg(&url_no_put_etag, "devC");
 
     c.upsert_book(&book("bk_noetag", file_c.to_str().unwrap()))
         .unwrap();
@@ -1454,7 +1339,7 @@ fn note_only_sync_hits_304_fast_path_and_handles_missing_put_etag() {
 }
 
 #[test]
-fn s3_prescan_eliminates_state_gets_skips_unread_and_handles_pagination_and_prompt() {
+fn s3_prescan_eliminates_state_gets_skips_unread_and_handles_pagination() {
     let bucket = "reader-bucket";
     // Set max_list_keys = 2 to exercise ContinuationToken pagination across 8+ objects.
     let (endpoint, log) = start_s3_server_with_max_keys(bucket, 2);
@@ -1464,8 +1349,8 @@ fn s3_prescan_eliminates_state_gets_skips_unread_and_handles_pagination_and_prom
 
     let a = Storage::open(&dir_a.join("reader.db")).unwrap();
     let b = Storage::open(&dir_b.join("reader.db")).unwrap();
-    let ca = s3_cfg(&endpoint, bucket, "devA", ConflictPolicy::Silent);
-    let cb = s3_cfg(&endpoint, bucket, "devB", ConflictPolicy::Silent);
+    let ca = s3_cfg(&endpoint, bucket, "devA");
+    let cb = s3_cfg(&endpoint, bucket, "devB");
 
     for i in 0..5 {
         let id = format!("bk_{i}");
@@ -1556,18 +1441,6 @@ fn s3_prescan_eliminates_state_gets_skips_unread_and_handles_pagination_and_prom
         );
     }
     assert!((b.get_progress("bk_1").unwrap().unwrap().fraction - 0.55).abs() < 1e-9);
-
-    // Prompt conflict must still re-report across subsequent S3 pre-scan syncs until resolved.
-    let cb_prompt = s3_cfg(&endpoint, bucket, "devB", ConflictPolicy::Prompt);
-    a.upsert_progress(&progress("bk_0", 0.85, 5000, "devA"))
-        .unwrap();
-    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
-    b.upsert_progress(&progress("bk_0", 0.4, 3000, "devB"))
-        .unwrap();
-    let c1 = reader_sync::sync_all(&b, &cb_prompt, &dir_b).unwrap();
-    assert_eq!(c1.conflicts.len(), 1);
-    let c2 = reader_sync::sync_all(&b, &cb_prompt, &dir_b).unwrap();
-    assert_eq!(c2.conflicts.len(), 1);
 }
 
 #[test]
@@ -1576,7 +1449,7 @@ fn sync_library_changes_skips_state_scans_and_processes_pending_resets() {
     let dir_a = tmp("lib_only_a");
     std::fs::create_dir_all(dir_a.join("books")).unwrap();
     let a = Storage::open(&dir_a.join("reader.db")).unwrap();
-    let ca = cfg(&url, "devA", ConflictPolicy::Silent);
+    let ca = cfg(&url, "devA");
 
     let f1 = dir_a.join("books/bk_existing.txt");
     std::fs::write(&f1, b"existing book").unwrap();
@@ -1668,7 +1541,7 @@ fn download_retries_on_truncated_response_body() {
     let dir = tmp("retry_body");
     let dest = dir.join("book.txt");
     let url = format!("http://127.0.0.1:{port}");
-    let c = cfg(&url, "devA", ConflictPolicy::Silent);
+    let c = cfg(&url, "devA");
     let written = reader_sync::download_to(&c, "/books/book.txt", &dest).unwrap();
     assert_eq!(written, 100);
     assert_eq!(std::fs::read(&dest).unwrap(), payload);
@@ -1697,7 +1570,7 @@ fn zero_shelf_device_discovers_web_site_books() {
     std::fs::write(&file_a, b"seed").unwrap();
 
     let a = Storage::open_in_memory().unwrap();
-    let ca = cfg(&url, "devA", ConflictPolicy::Silent);
+    let ca = cfg(&url, "devA");
     a.upsert_book(&book("bk_seed", file_a.to_str().unwrap()))
         .unwrap();
     reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
@@ -1721,7 +1594,7 @@ fn zero_shelf_device_discovers_web_site_books() {
 
     // Device B is brand new: no books, no index merge to lean on.
     let b = Storage::open_in_memory().unwrap();
-    let cb = cfg(&url, "devB", ConflictPolicy::Silent);
+    let cb = cfg(&url, "devB");
     log.lock().unwrap().clear();
     let pulled = reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
 
@@ -1777,7 +1650,7 @@ fn web_site_books_are_excluded_from_the_remote_index() {
     std::fs::write(&file_a, b"seed").unwrap();
 
     let a = Storage::open_in_memory().unwrap();
-    let ca = cfg(&url, "devA", ConflictPolicy::Silent);
+    let ca = cfg(&url, "devA");
     a.upsert_book(&book("bk_seed", file_a.to_str().unwrap()))
         .unwrap();
     a.upsert_book(&reader_model::web_site_book("web:example.org", 100))
@@ -1801,7 +1674,7 @@ fn web_site_books_are_excluded_from_the_remote_index() {
     // leaked index entry is stripped before the merge, and the discovery pass
     // is what creates the row (with its group intact).
     let b = Storage::open_in_memory().unwrap();
-    let cb = cfg(&url, "devB", ConflictPolicy::Silent);
+    let cb = cfg(&url, "devB");
     reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
     let all = b
         .list_books(&reader_storage::LibraryQuery {
@@ -1846,7 +1719,7 @@ fn s3_zero_shelf_device_discovers_web_site_books_across_pages() {
     let a = Storage::open(&dir_a.join("reader.db")).unwrap();
     let dirbook = dir_a.join("books/seed.txt");
     std::fs::write(&dirbook, b"seed").unwrap();
-    let ca = s3_cfg(&endpoint, bucket, "devA", ConflictPolicy::Silent);
+    let ca = s3_cfg(&endpoint, bucket, "devA");
     a.upsert_book(&book("bk_seed", dirbook.to_str().unwrap()))
         .unwrap();
 
@@ -1871,7 +1744,7 @@ fn s3_zero_shelf_device_discovers_web_site_books_across_pages() {
 
     // Brand-new device, no local books.
     let b = Storage::open_in_memory().unwrap();
-    let cb = s3_cfg(&endpoint, bucket, "devB", ConflictPolicy::Silent);
+    let cb = s3_cfg(&endpoint, bucket, "devB");
     let pulled = reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
 
     assert_eq!(pulled.result.books_added, 1, "only bk_seed counts");

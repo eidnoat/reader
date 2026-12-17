@@ -273,14 +273,7 @@ enum CloudSyncActions {
             s3Bucket: "",
             s3AccessKey: "",
             s3SecretKey: "",
-            s3PathStyle: true,
-            syncProgress: true,
-            syncBookmarks: true,
-            syncNotes: true,
-            syncShelf: true,
-            syncVocabulary: true,
-            syncBooks: true,
-            conflictPolicy: "silent"
+            s3PathStyle: true
         )
     }
 
