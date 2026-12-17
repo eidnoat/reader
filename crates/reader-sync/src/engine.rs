@@ -639,31 +639,6 @@ fn merge_notes(local: &[BookNote], remote: &[BookNote]) -> (Vec<BookNote>, bool,
     (merged, local_changed, remote_changed)
 }
 
-/// Trims every lemma back to three live sources after a merge.
-///
-/// This is a cross-book rule, so it runs once all books have been merged
-/// rather than inside the parallel workers. Returns the distinct book ids that
-/// lost an entry, so the caller can re-upload their state.
-fn enforce_vocab_limits(storage: &Storage) -> ReaderResult<Vec<String>> {
-    let lemmas = storage.vocab_lemmas()?;
-    if lemmas.is_empty() {
-        return Ok(Vec::new());
-    }
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0);
-    let mut affected: Vec<String> = Vec::new();
-    for lemma in lemmas {
-        for (_, book_id) in storage.vocab_enforce_lemma_limit(&lemma, now)? {
-            if !affected.contains(&book_id) {
-                affected.push(book_id);
-            }
-        }
-    }
-    Ok(affected)
-}
-
 /// Last-writer-wins merge for vocabulary sources, mirroring [`merge_notes`].
 ///
 /// Returns `(merged, local_changed, remote_changed)`. Soft-deleted rows are
@@ -1838,49 +1813,7 @@ fn sync_with_options(
                 out.result.failures.push(format!("{title}: {err}"));
             }
         }
-        // Enforce the cross-book "three sources per word" cap only after every
-        // book merged, then re-upload the books whose entries were trimmed so
-        // the deletions reach the remote in this same pass.
         if cfg.sync_vocabulary {
-            if let Ok(affected) = enforce_vocab_limits(storage) {
-                for book_id in affected {
-                    let Some(book) = active_books.iter().find(|b| b.book_id == book_id) else {
-                        continue;
-                    };
-                    let book_mutex = state_locks.map(|l| l.lock_for(&book.book_id));
-                    let _book_guard = book_mutex
-                        .as_ref()
-                        .map(|m| m.lock().unwrap_or_else(|e| e.into_inner()));
-                    let cached = load_book_state_cache(storage, &scope, &book.book_id);
-                    let mut local_out = SyncOutcome::default();
-                    let res = sync_state_cached(
-                        storage,
-                        cfg,
-                        client,
-                        &base,
-                        book,
-                        false,
-                        cached.as_ref(),
-                        RemoteStateHint::Unknown,
-                        &mut local_out,
-                    );
-                    if let Ok(ref new_entry) = res {
-                        persist_book_state_cache_update(
-                            storage,
-                            &scope,
-                            &book.book_id,
-                            cached.as_ref(),
-                            new_entry.as_ref(),
-                        );
-                    }
-                    out.result.states_uploaded += local_out.result.states_uploaded;
-                    if let Err(err) = res {
-                        out.result
-                            .failures
-                            .push(format!("{}: vocab trim {}", book.title, err));
-                    }
-                }
-            }
             if let Err(err) = sync_vocab_word_statuses(storage, client, &base) {
                 out.result.failures.push(format!("vocab_status: {err}"));
             }
@@ -2838,9 +2771,7 @@ fn finish_notes(
     notes_for_remote.extend(other_for_remote);
     notes_for_remote.sort_by(|a, b| a.note_id.cmp(&b.note_id));
 
-    // Vocabulary sources: LWW merge per book. Trimming to three sources is a
-    // cross-book rule and therefore happens after all books are synced (see
-    // `enforce_vocab_limits`), never here.
+    // Vocabulary sources: LWW merge per book.
     let vocab_for_remote = if cfg.sync_vocabulary {
         let local_vocab = storage.vocab_entries_for_book(&book.book_id, true)?;
         let (merged, local_changed, remote_changed) =

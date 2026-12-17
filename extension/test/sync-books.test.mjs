@@ -22,6 +22,29 @@ const settings = {
   secretKey: "SK",
 };
 const bucket = new Map();
+const etags = new Map();
+const requests = [];
+let seq = 0;
+let failNextPut = false;
+
+function setBucket(key, body) {
+  bucket.set(key, body);
+  seq += 1;
+  etags.set(key, `"e${seq}"`);
+}
+
+function headersFor(etag) {
+  return { get: (name) => (name.toLowerCase() === "etag" ? etag : null) };
+}
+
+function requestHeader(init, name) {
+  const headers = init.headers || {};
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() === name) return headers[key];
+  }
+  return null;
+}
+
 globalThis.chrome = {
   storage: {
     local: {
@@ -38,8 +61,27 @@ globalThis.fetch = async (url, init = {}) => {
   const key = decodeURIComponent(u.pathname).replace(/^\/reader\//, "");
   const method = init.method || "GET";
   if (method === "PUT") {
-    bucket.set(key, String(init.body));
-    return { ok: true, status: 200, text: async () => "" };
+    const ifMatch = requestHeader(init, "if-match");
+    const ifNoneMatch = requestHeader(init, "if-none-match");
+    requests.push({ method, key, ifMatch, ifNoneMatch });
+    if (failNextPut) {
+      failNextPut = false;
+      const current = bucket.get(key);
+      if (current) {
+        const state = JSON.parse(current);
+        state.progress = { ...(state.progress || {}), fraction: 0.9 };
+        setBucket(key, JSON.stringify(state));
+      }
+      return { ok: false, status: 412, text: async () => "" };
+    }
+    if (ifMatch && ifMatch !== etags.get(key)) {
+      return { ok: false, status: 412, text: async () => "" };
+    }
+    if (ifNoneMatch === "*" && bucket.has(key)) {
+      return { ok: false, status: 412, text: async () => "" };
+    }
+    setBucket(key, String(init.body));
+    return { ok: true, status: 200, headers: headersFor(etags.get(key)), text: async () => "" };
   }
   const q = u.searchParams;
   if (q.get("list-type")) {
@@ -51,10 +93,16 @@ globalThis.fetch = async (url, init = {}) => {
       text: async () => keys.map((k) => `<Key>${k}</Key>`).join(""),
     };
   }
+  requests.push({
+    method,
+    key,
+    ifMatch: requestHeader(init, "if-match"),
+    ifNoneMatch: requestHeader(init, "if-none-match"),
+  });
   const body = bucket.get(key);
   return body === undefined
     ? { ok: false, status: 404, text: async () => "" }
-    : { ok: true, status: 200, text: async () => body };
+    : { ok: true, status: 200, headers: headersFor(etags.get(key)), text: async () => body };
 };
 
 const { syncAll } = await import("../src/syncstore.js");
@@ -75,7 +123,11 @@ const bookEntry = (id, lemma, updatedAt, extra = {}) => ({
 
 function freshBucket() {
   bucket.clear();
-  bucket.set(
+  etags.clear();
+  requests.length = 0;
+  seq = 0;
+  failNextPut = false;
+  setBucket(
     "Reader/books/book-1/state.json",
     JSON.stringify({
       progress: { bookId: "book-1", sectionIndex: 3, locator: "range:0:0", fraction: 0.4 },
@@ -83,13 +135,13 @@ function freshBucket() {
       vocabEntries: [bookEntry("app-1", "exchange", 100)],
     }),
   );
-  bucket.set(
+  setBucket(
     "Reader/index.json",
     JSON.stringify({
       books: [{ bookId: "book-1", title: "The Great Book", format: "EPUB" }],
     }),
   );
-  bucket.set("Reader/vocab_status.json", JSON.stringify({ words: [] }));
+  setBucket("Reader/vocab_status.json", JSON.stringify({ words: [] }));
 }
 
 function memoryStore(initialEntries = []) {
@@ -169,4 +221,35 @@ test("the state payload is untouched when nothing needs pushing", async () => {
   const store = memoryStore();
   await syncAll(store, settings);
   assert.equal(bucket.get("Reader/books/book-1/state.json"), before);
+});
+
+test("writes are conditional on ETag and retry after a precondition failure", async () => {
+  freshBucket();
+  failNextPut = true;
+  const store = memoryStore();
+  store.bookIds = async () => ["book-1", "book-2"];
+  store.entriesForBook = async (bookId) =>
+    bookId === "book-1"
+      ? [bookEntry("browser-1", "directly", 200, { locator: "range:900:908" })]
+      : [bookEntry("new-1", "problem", 300, { bookId: "book-2", locator: "range:1:8" })];
+
+  await syncAll(store, settings);
+
+  const book1Puts = requests.filter(
+    (r) => r.method === "PUT" && r.key === "Reader/books/book-1/state.json",
+  );
+  assert.equal(book1Puts.length, 2, "first write fails with 412, retry succeeds");
+  assert.match(book1Puts[0].ifMatch, /^"e/);
+  assert.match(book1Puts[1].ifMatch, /^"e/);
+  assert.notEqual(book1Puts[1].ifMatch, book1Puts[0].ifMatch);
+
+  const merged = JSON.parse(bucket.get("Reader/books/book-1/state.json"));
+  assert.equal(merged.progress.fraction, 0.9, "the concurrent update is preserved");
+  assert.equal(merged.vocabEntries.length, 2);
+
+  const book2Puts = requests.filter(
+    (r) => r.method === "PUT" && r.key === "Reader/books/book-2/state.json",
+  );
+  assert.equal(book2Puts.length, 1);
+  assert.equal(book2Puts[0].ifNoneMatch, "*", "new files are created conditionally");
 });

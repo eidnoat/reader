@@ -22,14 +22,12 @@ pub struct CollectibleInfo {
     pub word_form: String,
     /// This exact location already holds a source for this lemma.
     pub already_collected: bool,
-    /// The lemma already has three live sources.
-    pub limit_reached: bool,
 }
 
 impl CollectibleInfo {
     /// The selection should show the "collect" action.
     pub fn can_collect(&self) -> bool {
-        !self.already_collected && !self.limit_reached
+        !self.already_collected
     }
 }
 
@@ -86,15 +84,8 @@ impl<'a> Vocabulary<'a> {
 
     /// Full collectibility check for a selection at a known location.
     ///
-    /// `existing_count` is the current number of live sources for the resolved
-    /// lemma and `already_collected` says whether this very location is taken.
-    /// Callers fetch both from storage before calling.
-    pub fn inspect(
-        &self,
-        selected: &str,
-        _existing_count: u32,
-        already_collected: bool,
-    ) -> Option<CollectibleInfo> {
+    /// `already_collected` says whether this very location is already taken.
+    pub fn inspect(&self, selected: &str, already_collected: bool) -> Option<CollectibleInfo> {
         // Uses the tolerant resolver: PDF selections carry surrounding
         // whitespace, and a strict check would hide the action entirely.
         let (lemma, word_form) = self.resolve_single_word(selected)?;
@@ -102,7 +93,6 @@ impl<'a> Vocabulary<'a> {
             lemma,
             word_form,
             already_collected,
-            limit_reached: false,
         })
     }
 
@@ -186,7 +176,7 @@ mod tests {
     fn inspect_resolves_inflections_to_the_lemma() {
         let dict = dict();
         let vocab = Vocabulary::new(Some(&dict));
-        let info = vocab.inspect("Running", 0, false).unwrap();
+        let info = vocab.inspect("Running", false).unwrap();
         assert_eq!(info.lemma, "run");
         assert_eq!(info.word_form, "running");
         assert!(info.can_collect());
@@ -196,39 +186,35 @@ mod tests {
     fn independent_headwords_are_their_own_lemma() {
         let dict = dict();
         let vocab = Vocabulary::new(Some(&dict));
-        assert_eq!(vocab.inspect("rose", 0, false).unwrap().lemma, "rose");
-        assert_eq!(vocab.inspect("found", 0, false).unwrap().lemma, "found");
+        assert_eq!(vocab.inspect("rose", false).unwrap().lemma, "rose");
+        assert_eq!(vocab.inspect("found", false).unwrap().lemma, "found");
     }
 
     #[test]
     fn unknown_words_are_not_offered() {
         let dict = dict();
         let vocab = Vocabulary::new(Some(&dict));
-        assert!(vocab.inspect("zzzz", 0, false).is_none());
-        assert!(vocab.inspect("123", 0, false).is_none());
+        assert!(vocab.inspect("zzzz", false).is_none());
+        assert!(vocab.inspect("123", false).is_none());
     }
 
     #[test]
     fn missing_dictionary_hides_every_action() {
         let vocab = Vocabulary::new(None);
-        assert!(vocab.inspect("run", 0, false).is_none());
+        assert!(vocab.inspect("run", false).is_none());
         assert!(vocab.build_lexicon(&["run".to_string()]).is_empty());
     }
 
     #[test]
-    fn can_collect_ignores_existing_source_count() {
+    fn already_collected_location_hides_the_action() {
         let dict = dict();
         let vocab = Vocabulary::new(Some(&dict));
 
-        let dup = vocab.inspect("run", 1, true).unwrap();
+        let dup = vocab.inspect("run", true).unwrap();
         assert!(!dup.can_collect());
 
-        let many = vocab.inspect("run", 8, false).unwrap();
-        assert!(!many.limit_reached);
-        assert!(many.can_collect());
-
-        let ok = vocab.inspect("run", 2, false).unwrap();
-        assert!(ok.can_collect());
+        let fresh = vocab.inspect("run", false).unwrap();
+        assert!(fresh.can_collect());
     }
 
     #[test]
@@ -292,7 +278,7 @@ mod whitespace_tests {
     fn inspect_accepts_padded_text() {
         let dict = dict();
         let vocab = Vocabulary::new(Some(&dict));
-        let info = vocab.inspect("\nnothing ", 0, false).expect("collectible");
+        let info = vocab.inspect("\nnothing ", false).expect("collectible");
         assert_eq!(info.lemma, "nothing");
         assert!(info.can_collect());
     }

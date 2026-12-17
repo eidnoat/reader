@@ -604,5 +604,11 @@ async function boot() {
 }
 
 boot().catch((error) => {
-  detailEl.innerHTML = `<div class="placeholder"><strong>Could not load the vocabulary book</strong>${String(error)}</div>`;
+  detailEl.replaceChildren();
+  const box = document.createElement("div");
+  box.className = "placeholder";
+  const heading = document.createElement("strong");
+  heading.textContent = "Could not load the vocabulary book";
+  box.append(heading, document.createTextNode(String(error)));
+  detailEl.append(box);
 });

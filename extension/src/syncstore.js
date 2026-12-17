@@ -98,9 +98,16 @@ export async function verifySettings(settings) {
     return { ok: false, error: String(error.message || error) };
   }
   try {
-    const result = await client.testConnection();
-    if (result.ok) return { ok: true };
-    return { ok: false, error: describeS3Failure(result) };
+    const read = await client.testConnection();
+    if (!read.ok) return { ok: false, error: describeS3Failure(read) };
+    const write = await client.testWrite();
+    if (!write.ok) {
+      return {
+        ok: false,
+        error: write.error || `Write check failed. ${describeS3Failure(write)}`,
+      };
+    }
+    return { ok: true };
   } catch (error) {
     return { ok: false, error: explainNetworkError(error) };
   }
@@ -128,8 +135,9 @@ function explainNetworkError(error) {
   const message = String((error && error.message) || error);
   if (/Failed to fetch|NetworkError|Load failed/i.test(message)) {
     return (
-      "Could not reach the bucket. Most often this is the bucket's CORS policy: " +
-      "allow this extension's origin and expose the ETag header."
+      "Could not reach the bucket. Check the bucket's CORS policy: allow GET, PUT and DELETE " +
+      "from this extension, allow the authorization, x-amz-content-sha256, x-amz-date, " +
+      "content-type, if-match and if-none-match headers, and expose the ETag response header."
     );
   }
   return message;
@@ -142,37 +150,94 @@ function explainNetworkError(error) {
  * thrown errors rather than being swallowed, since a silent sync is worse than a
  * visible one.
  */
+const MAX_SYNC_RETRIES = 3;
+
+/** Preconditions for writing over the version just read. */
+function writeCondition(remote, path) {
+  if (remote.status === "notFound") return { ifNoneMatch: "*" };
+  if (remote.status === "found" && remote.etag) return { ifMatch: remote.etag };
+  throw new Error(
+    `S3 GET ${path} did not expose an ETag; add ETag to the bucket's CORS ` +
+      "Access-Control-Expose-Headers so writes can be conditional.",
+  );
+}
+
 export async function syncSiteBook(client, store, bookId) {
   const path = statePath(bookId);
-  const remoteRaw = await client.get(path);
-  const remoteState = remoteRaw ? JSON.parse(remoteRaw) : null;
-  const remoteEntries = readRemoteEntries(remoteState);
+  let pulled = false;
+  let pushed = false;
+  for (let attempt = 0; attempt < MAX_SYNC_RETRIES; attempt += 1) {
+    const remote = await client.getWithEtag(path);
+    const remoteRaw = remote.status === "found" ? remote.body : null;
+    const remoteState = remoteRaw ? JSON.parse(remoteRaw) : null;
+    const remoteEntries = readRemoteEntries(remoteState);
 
-  const localEntries = await store.entriesForBook(bookId);
-  const { merged, localChanged, remoteChanged } = mergeVocabEntries(localEntries, remoteEntries);
+    const localEntries = await store.entriesForBook(bookId);
+    const { merged, localChanged, remoteChanged } = mergeVocabEntries(localEntries, remoteEntries);
 
-  if (localChanged) await store.applyRemoteEntries(merged);
-  if (remoteChanged) {
-    // Carry through the rest of the book's state: progress, notes and reading
-    // preferences live in the same file, and replacing it wholesale would wipe
-    // them. Site books happen to hold only vocabulary, real books do not.
-    await client.put(path, JSON.stringify(buildRemoteState(merged, remoteState)));
+    if (localChanged) {
+      await store.applyRemoteEntries(merged);
+      pulled = true;
+    }
+    if (remoteChanged) {
+      // Carry through the rest of the book's state: progress, notes and reading
+      // preferences live in the same file, and replacing it wholesale would wipe
+      // them. Site books happen to hold only vocabulary, real books do not.
+      try {
+        await client.put(
+          path,
+          JSON.stringify(buildRemoteState(merged, remoteState)),
+          "application/json",
+          writeCondition(remote, path),
+        );
+        pushed = true;
+      } catch (error) {
+        if (error && error.preconditionFailed && attempt < MAX_SYNC_RETRIES - 1) {
+          continue;
+        }
+        throw error;
+      }
+    }
+    return { bookId, total: merged.length, pulled, pushed };
   }
-  return { bookId, total: merged.length, pulled: localChanged, pushed: remoteChanged };
+  throw new Error(`S3 sync ${path}: could not acquire a consistent version`);
 }
 
 /** Syncs word-level mastery across all books. */
 export async function syncWordStatuses(client, store) {
-  const remoteRaw = await client.get("vocab_status.json");
-  const remoteWords = readRemoteWordStatuses(remoteRaw ? JSON.parse(remoteRaw) : null);
-  const localWords = await store.allWordStatuses();
+  const path = "vocab_status.json";
+  let pulled = false;
+  let pushed = false;
+  for (let attempt = 0; attempt < MAX_SYNC_RETRIES; attempt += 1) {
+    const remote = await client.getWithEtag(path);
+    const remoteRaw = remote.status === "found" ? remote.body : null;
+    const remoteWords = readRemoteWordStatuses(remoteRaw ? JSON.parse(remoteRaw) : null);
+    const localWords = await store.allWordStatuses();
 
-  const { merged, localChanged, remoteChanged } = mergeWordStatuses(localWords, remoteWords);
-  if (localChanged) await store.applyRemoteWordStatuses(merged);
-  if (remoteChanged) {
-    await client.put("vocab_status.json", JSON.stringify(buildRemoteWordStatuses(merged)));
+    const { merged, localChanged, remoteChanged } = mergeWordStatuses(localWords, remoteWords);
+    if (localChanged) {
+      await store.applyRemoteWordStatuses(merged);
+      pulled = true;
+    }
+    if (remoteChanged) {
+      try {
+        await client.put(
+          path,
+          JSON.stringify(buildRemoteWordStatuses(merged)),
+          "application/json",
+          writeCondition(remote, path),
+        );
+        pushed = true;
+      } catch (error) {
+        if (error && error.preconditionFailed && attempt < MAX_SYNC_RETRIES - 1) {
+          continue;
+        }
+        throw error;
+      }
+    }
+    return { total: merged.length, pulled, pushed };
   }
-  return { total: merged.length, pulled: localChanged, pushed: remoteChanged };
+  throw new Error(`S3 sync ${path}: could not acquire a consistent version`);
 }
 
 /**

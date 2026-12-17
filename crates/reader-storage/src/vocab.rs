@@ -329,34 +329,6 @@ impl Storage {
         Ok(())
     }
 
-    /// Historically trimmed a lemma down to 3 live sources. Sources are now
-    /// unlimited per lemma, so this is kept as a no-op for sync callers.
-    pub fn vocab_enforce_lemma_limit(
-        &self,
-        _lemma: &str,
-        _now: i64,
-    ) -> ReaderResult<Vec<(String, String)>> {
-        Ok(Vec::new())
-    }
-
-    /// All lemmas that currently have at least one live source.
-    pub fn vocab_lemmas(&self) -> ReaderResult<Vec<String>> {
-        let conn = self.lock()?;
-        let mut stmt = conn
-            .prepare(
-                "SELECT DISTINCT lemma FROM vocab_entries WHERE deleted_at IS NULL ORDER BY lemma",
-            )
-            .map_err(|e| ReaderError::Storage(e.to_string()))?;
-        let rows = stmt
-            .query_map([], |row| row.get::<_, String>(0))
-            .map_err(|e| ReaderError::Storage(e.to_string()))?;
-        let mut out = Vec::new();
-        for row in rows {
-            out.push(row.map_err(|e| ReaderError::Storage(e.to_string()))?);
-        }
-        Ok(out)
-    }
-
     /// Distinct `book_id`s of web-site sources present in `vocab_entries`.
     ///
     /// Used by the fallback that re-creates missing site-book rows. The normal
@@ -444,6 +416,11 @@ mod tests {
         db.upsert_book(&normal).unwrap();
         db.upsert_book(&reader_model::web_site_book("web:medium.com", 5))
             .unwrap();
+        // A site book whose reserved group was lost must still be hidden by
+        // its book_id prefix (the model's backstop).
+        let mut leaked = reader_model::web_site_book("web:leak.io", 6);
+        leaked.group_name = None;
+        db.upsert_book(&leaked).unwrap();
 
         // Library list: excluded by default, visible only when opted in.
         let default_ids: Vec<String> = db
@@ -454,6 +431,7 @@ mod tests {
             .collect();
         assert_eq!(default_ids.len(), 2);
         assert!(!default_ids.contains(&"web:medium.com".to_string()));
+        assert!(!default_ids.contains(&"web:leak.io".to_string()));
 
         let all_ids: Vec<String> = db
             .list_books(&LibraryQuery {
@@ -464,8 +442,9 @@ mod tests {
             .into_iter()
             .map(|b| b.book_id)
             .collect();
-        assert_eq!(all_ids.len(), 3);
+        assert_eq!(all_ids.len(), 4);
         assert!(all_ids.contains(&"web:medium.com".to_string()));
+        assert!(all_ids.contains(&"web:leak.io".to_string()));
 
         // Shelf picker: the reserved group must not become a filter option.
         let groups = db.list_groups().unwrap();
@@ -610,7 +589,6 @@ mod tests {
         assert_eq!(db.vocab_list_words().unwrap().len(), 1);
         db.vocab_remove_entry("e1", 20).unwrap();
         assert!(db.vocab_list_words().unwrap().is_empty());
-        assert!(db.vocab_lemmas().unwrap().is_empty());
     }
 
     #[test]
@@ -623,7 +601,7 @@ mod tests {
     }
 
     #[test]
-    fn enforcing_limit_keeps_all_entries_when_unlimited() {
+    fn multiple_sources_per_lemma_are_unlimited() {
         let db = storage_with_books(&["b1", "b2", "b3", "b4", "b5"]);
         for (i, book_id) in ["b1", "b2", "b3", "b4"].iter().enumerate() {
             let now = 10 + i as i64;
@@ -642,10 +620,6 @@ mod tests {
             .unwrap();
         }
         assert_eq!(db.vocab_count_for_lemma("run").unwrap(), 4);
-
-        let trimmed = db.vocab_enforce_lemma_limit("run", 100).unwrap();
-        assert!(trimmed.is_empty());
-        assert_eq!(db.vocab_count_for_lemma("run").unwrap(), 4);
     }
 
     #[test]
@@ -663,8 +637,8 @@ mod tests {
     #[test]
     fn repeated_forms_resolve_to_the_same_lemma_slot() {
         let db = storage_with_books(&["b1", "b2"]);
-        // `running` and `ran` were both normalized to `run` by the core layer,
-        // so they share the three-source budget.
+        // `running` and `ran` are both normalized to `run` by the core layer,
+        // so they share the lemma identity.
         add(&db, "e1", "run", "b1", "range:1:4", 10);
         add(&db, "e2", "run", "b2", "range:1:4", 11);
         assert_eq!(db.vocab_count_for_lemma("run").unwrap(), 2);

@@ -116,3 +116,11 @@ test("no invalid multi-length text-shadow remains anywhere", () => {
   );
   assert.deepEqual(offenders.map((m) => m[0]), []);
 });
+
+test("markers skip editable, form and foreign-namespace regions", () => {
+  assert.match(content, /tag === "SELECT"/);
+  assert.match(content, /isContentEditable/);
+  assert.match(content, /namespaceURI/);
+  const page = fs.readFileSync(path.join(SRC, "wordbook-page.js"), "utf8");
+  assert.doesNotMatch(page, /detailEl\.innerHTML\s*=/);
+});

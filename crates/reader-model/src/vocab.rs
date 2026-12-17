@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 /// A word collected into the vocabulary book.
 ///
 /// `lemma` is the normalized dictionary headword (`running` → `run`), and it is
-/// the identity used for the "at most three sources per word" rule.
+/// the identity used by the vocabulary book and its sources.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VocabEntry {
@@ -58,13 +58,14 @@ pub struct VocabLexiconItem {
     pub forms: Vec<String>,
 }
 
-/// Maximum marker depth (`1..=3` dots) shown in the reader UI.
-pub const MAX_VOCAB_ENTRIES_PER_LEMMA: u32 = 3;
+/// Maximum visual marker depth (`1..=3` bars). This is a display scale and is
+/// independent of how many sources a lemma has.
+pub const MAX_VOCAB_MARK_DEPTH: u32 = 3;
 
 impl VocabWord {
     /// Clamped marker depth, so the renderer always gets 1..=3.
     pub fn depth(&self) -> u8 {
-        self.count.clamp(1, MAX_VOCAB_ENTRIES_PER_LEMMA) as u8
+        self.count.clamp(1, MAX_VOCAB_MARK_DEPTH) as u8
     }
 }
 

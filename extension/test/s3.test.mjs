@@ -225,3 +225,68 @@ test("the root folder field defaults to / like the reader", () => {
   // reader-sync's root_path defaults to "/"; appending its own Reader folder.
   assert.match(page, /rootPath: document\.getElementById\("rootPath"\)\.value\.trim\(\) \|\| "\/"/);
 });
+
+test("getWithEtag returns the body/etag and distinguishes 304/404", async () => {
+  const c = client();
+  const calls = [];
+  c.request = async (method, path, options = {}) => {
+    calls.push({ method, path, headers: options.headers || {} });
+    if (path === "missing") return { status: 404, ok: false };
+    if (options.headers && options.headers["if-none-match"] === '"v1"') {
+      return { status: 304, ok: false, headers: { get: (n) => (n.toLowerCase() === "etag" ? '"v1"' : null) } };
+    }
+    return {
+      status: 200,
+      ok: true,
+      headers: { get: (n) => (n.toLowerCase() === "etag" ? '"v1"' : null) },
+      text: async () => "body",
+    };
+  };
+  const found = await c.getWithEtag("x");
+  assert.equal(found.status, "found");
+  assert.equal(found.body, "body");
+  assert.equal(found.etag, '"v1"');
+  assert.equal((await c.getWithEtag("missing")).status, "notFound");
+  const cached = await c.getWithEtag("x", { ifNoneMatch: '"v1"' });
+  assert.equal(cached.status, "notModified");
+  assert.equal(calls[2].headers["if-none-match"], '"v1"');
+});
+
+test("put sends ETag preconditions and marks 412 as retryable", async () => {
+  const c = client();
+  const seen = [];
+  c.request = async (method, path, options = {}) => {
+    seen.push(options.headers || {});
+    if (seen.length === 1) {
+      return { status: 200, ok: true, headers: { get: () => '"e2"' }, text: async () => "" };
+    }
+    return { status: 412, ok: false, text: async () => "" };
+  };
+  const ok = await c.put("p", "{}", "application/json", { ifMatch: '"e1"' });
+  assert.equal(ok.etag, '"e2"');
+  assert.equal(seen[0]["if-match"], '"e1"');
+  await assert.rejects(
+    () => c.put("p", "{}", "application/json", { ifNoneMatch: "*" }),
+    (error) => error.preconditionFailed === true && error.status === 412,
+  );
+  assert.equal(seen[1]["if-none-match"], "*");
+});
+
+test("testWrite checks write/delete with a probe object", async () => {
+  const c = client();
+  const calls = [];
+  c.request = async (method, path, options = {}) => {
+    calls.push({ method, path, body: options.body });
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: (n) => (n.toLowerCase() === "etag" ? '"probe"' : null) },
+      text: async () => "",
+    };
+  };
+  const result = await c.testWrite();
+  assert.equal(result.ok, true);
+  assert.deepEqual(calls.map((call) => call.method), ["PUT", "DELETE"]);
+  assert.match(calls[0].path, /^\.reader-write-probe-/);
+  assert.equal(calls[1].path, calls[0].path);
+});

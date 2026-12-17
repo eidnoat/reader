@@ -316,7 +316,6 @@
     <string name="vocab_unsave_confirm_body">All saved sources for this word will be deleted.</string>
     <string name="vocab_unsave_confirm_ok">Remove</string>
     <string name="vocab_unsaved_toast">Removed from vocabulary book</string>
-    <string name="vocab_limit_reached">Limit of 3 reached — delete one to add another</string>
     <string name="vocab_book_removed">Book removed</string>
     <string name="vocab_book_removed_fmt">%1$s (book removed)</string>
     <string name="vocab_book_quote_fmt">%1$s</string>

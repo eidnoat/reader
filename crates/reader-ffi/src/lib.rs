@@ -271,7 +271,6 @@ pub struct VocabCollectibleDto {
     pub lemma: String,
     pub word_form: String,
     pub already_collected: bool,
-    pub limit_reached: bool,
     /// True when the UI should show the collect action.
     pub can_collect: bool,
 }
@@ -283,7 +282,6 @@ impl From<reader_vocab::CollectibleInfo> for VocabCollectibleDto {
             lemma: info.lemma,
             word_form: info.word_form,
             already_collected: info.already_collected,
-            limit_reached: info.limit_reached,
         }
     }
 }
@@ -1100,11 +1098,6 @@ impl ReaderEngine {
             .blocking(move |core| core.vocab_pdf_marks(&book_id, page_index))
             .await?;
         Ok(marks.into_iter().map(Into::into).collect())
-    }
-
-    /// Trims every lemma back to three sources; returns removed entry ids.
-    pub async fn vocab_enforce_limits(&self) -> Result<Vec<String>, FfiError> {
-        self.blocking(|core| core.vocab_enforce_limits()).await
     }
 
     pub async fn list_notes(&self, book_id: String) -> Result<Vec<BookNoteDto>, FfiError> {

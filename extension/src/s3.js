@@ -23,6 +23,17 @@ function hex(buffer) {
   return [...new Uint8Array(buffer)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+function responseHeader(response, name) {
+  const headers = response && response.headers;
+  if (!headers) return null;
+  if (typeof headers.get === "function") return headers.get(name);
+  const lower = name.toLowerCase();
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() === lower) return headers[key];
+  }
+  return null;
+}
+
 async function sha256Hex(data) {
   const bytes = typeof data === "string" ? encoder.encode(data) : data;
   return hex(await crypto.subtle.digest("SHA-256", bytes));
@@ -169,33 +180,86 @@ export class S3Client {
     };
   }
 
-  async request(method, path, { query, body, contentType } = {}) {
+  async request(method, path, { query, body, contentType, headers: extraHeaders } = {}) {
     const signed = await this.sign({ method, path, query, body });
-    const headers = { ...signed.headers };
+    const headers = { ...signed.headers, ...(extraHeaders || {}) };
     if (contentType) headers["content-type"] = contentType;
     const init = { method, headers };
     if (body != null) init.body = body;
     return fetch(signed.url, init);
   }
 
-  /** Object bytes, or `null` when the key does not exist. */
-  async get(path) {
-    const response = await this.request("GET", path);
-    if (response.status === 404) return null;
+  /**
+   * Object body plus its ETag, or a not-found/not-modified marker.
+   *
+   * Conditional GETs only send `If-None-Match` when a cached ETag is supplied.
+   * The response ETag needs `Access-Control-Expose-Headers: ETag` in the
+   * bucket's CORS policy to be readable from an extension origin.
+   */
+  async getWithEtag(path, { ifNoneMatch = null } = {}) {
+    const headers = {};
+    if (ifNoneMatch) headers["if-none-match"] = ifNoneMatch;
+    const response = await this.request("GET", path, { headers });
+    if (response.status === 304) {
+      return {
+        status: "notModified",
+        etag: responseHeader(response, "etag") || ifNoneMatch,
+      };
+    }
+    if (response.status === 404) return { status: "notFound", etag: null };
     if (!response.ok) {
       throw new Error(`S3 GET ${path}: HTTP ${response.status}`);
     }
-    return response.text();
+    return {
+      status: "found",
+      body: await response.text(),
+      etag: responseHeader(response, "etag"),
+    };
   }
 
-  async put(path, text, contentType = "application/json") {
+  /** Object bytes, or `null` when the key does not exist. */
+  async get(path) {
+    const result = await this.getWithEtag(path);
+    return result.status === "found" ? result.body : null;
+  }
+
+  /**
+   * PUT with optional preconditions.
+   *
+   * `ifMatch` protects an update to an existing object; `ifNoneMatch: "*"`
+   * protects creation against another device creating it first. A 412 becomes
+   * an error marked `preconditionFailed` so callers can re-read and retry.
+   */
+  async put(
+    path,
+    text,
+    contentType = "application/json",
+    { ifMatch = null, ifNoneMatch = null } = {},
+  ) {
+    const headers = {};
+    if (ifMatch) headers["if-match"] = ifMatch;
+    if (ifNoneMatch) headers["if-none-match"] = ifNoneMatch;
     const response = await this.request("PUT", path, {
       body: text,
       contentType,
+      headers,
     });
+    if (response.status === 412) {
+      const error = new Error(`S3 PUT ${path}: precondition failed (HTTP 412)`);
+      error.status = 412;
+      error.preconditionFailed = true;
+      throw error;
+    }
     if (!response.ok) {
       throw new Error(`S3 PUT ${path}: HTTP ${response.status}`);
     }
+    return { etag: responseHeader(response, "etag") };
+  }
+
+  async delete(path) {
+    const response = await this.request("DELETE", path);
+    if (response.status === 404 || response.ok) return;
+    throw new Error(`S3 DELETE ${path}: HTTP ${response.status}`);
   }
 
   /** Keys under `prefix`, following continuation tokens. */
@@ -239,6 +303,42 @@ export class S3Client {
     if (response.ok) return { ok: true };
     const body = await response.text().catch(() => "");
     return { ok: false, status: response.status, body };
+  }
+
+  /**
+   * Verifies write/delete permission with a small probe object, then removes it.
+   *
+   * Listing only proves read access; a read-only key would save successfully
+   * and then fail on every sync.
+   */
+  async testWrite() {
+    const suffix =
+      globalThis.crypto && typeof globalThis.crypto.randomUUID === "function"
+        ? globalThis.crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    const probe = `.reader-write-probe-${suffix}`;
+    const put = await this.request("PUT", probe, {
+      body: "reader-write-probe",
+      contentType: "text/plain",
+    });
+    if (!put.ok) {
+      const body = await put.text().catch(() => "");
+      return { ok: false, status: put.status, body };
+    }
+    if (!responseHeader(put, "etag")) {
+      return {
+        ok: false,
+        error:
+          "Write check succeeded, but the ETag response header is not readable. " +
+          "Add ETag to the bucket's CORS Access-Control-Expose-Headers.",
+      };
+    }
+    const del = await this.request("DELETE", probe);
+    if (!del.ok && del.status !== 404) {
+      const body = await del.text().catch(() => "");
+      return { ok: false, status: del.status, body };
+    }
+    return { ok: true };
   }
 
   /**

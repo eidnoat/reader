@@ -1648,7 +1648,6 @@ impl AppCore {
         // PDF selections arrive with surrounding whitespace, so resolve the
         // single word rather than requiring an already-clean token.
         let (lemma, _) = vocab.resolve_single_word(selected_text)?;
-        let count = self.storage.vocab_count_for_lemma(&lemma).ok()?;
         let already = self
             .storage
             .vocab_entries_for_book(book_id, false)
@@ -1659,7 +1658,7 @@ impl AppCore {
             })
             .unwrap_or(false);
         let _ = section_index;
-        vocab.inspect(selected_text, count, already)
+        vocab.inspect(selected_text, already)
     }
 
     /// Collects one source.
@@ -1932,26 +1931,6 @@ impl AppCore {
                 rects: m.rects,
             })
             .collect())
-    }
-
-    /// Trims every lemma back to the three-source cap and returns the ids that
-    /// were removed, so the caller can re-upload the owning books.
-    pub fn vocab_enforce_limits(&self) -> ReaderResult<Vec<String>> {
-        let lemmas = self.storage.vocab_lemmas()?;
-        let now = now_epoch_ms();
-        let mut trimmed = Vec::new();
-        for lemma in lemmas {
-            trimmed.extend(
-                self.storage
-                    .vocab_enforce_lemma_limit(&lemma, now)?
-                    .into_iter()
-                    .map(|(entry_id, _)| entry_id),
-            );
-        }
-        if !trimmed.is_empty() {
-            self.bump_vocab_version();
-        }
-        Ok(trimmed)
     }
 
     pub fn list_notes(&self, book_id: &str) -> ReaderResult<Vec<BookNote>> {
@@ -3936,7 +3915,6 @@ mod vocab_tests {
             .unwrap();
 
         let info = core.vocab_inspect("b4", 0, "range:9:12", "run").unwrap();
-        assert!(!info.limit_reached);
         assert!(info.can_collect());
     }
 

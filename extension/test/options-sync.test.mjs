@@ -229,3 +229,16 @@ test("turning sync off deletes the stored configuration in the worker", () => {
   assert.match(bg, /!isSettingsComplete\(settings\)/);
   assert.match(store, /!isSettingsComplete\(config\)/);
 });
+
+test("saving verifies write permission and sync writes use ETags", () => {
+  const bg = fs.readFileSync(path.join(SRC, "background.js"), "utf8");
+  const s3src = fs.readFileSync(path.join(SRC, "s3.js"), "utf8");
+  assert.match(store, /const write = await client\.testWrite\(\)/);
+  assert.match(s3src, /async testWrite\(\)/);
+  assert.match(s3src, /async getWithEtag\(/);
+  assert.match(s3src, /headers\["if-match"\] = ifMatch/);
+  assert.match(s3src, /headers\["if-none-match"\] = ifNoneMatch/);
+  assert.match(store, /error\.preconditionFailed/);
+  assert.match(store, /if-match and if-none-match/);
+  assert.match(bg, /const check = await verifySettings\(settings\)/);
+});

@@ -318,7 +318,27 @@ function* walkWords(root) {
       const parent = node.parentElement;
       if (!parent) return NodeFilter.FILTER_REJECT;
       const tag = parent.tagName;
-      if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT" || tag === "TEXTAREA") {
+      if (
+        tag === "SCRIPT" ||
+        tag === "STYLE" ||
+        tag === "NOSCRIPT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        tag === "OPTION" ||
+        tag === "INPUT"
+      ) {
+        return NodeFilter.FILTER_REJECT;
+      }
+      // Never inject marker spans into SVG/MathML or editable/form regions:
+      // wrapping their text corrupts the page's own DOM and editor state.
+      if (parent.namespaceURI && parent.namespaceURI !== "http://www.w3.org/1999/xhtml") {
+        return NodeFilter.FILTER_REJECT;
+      }
+      if (parent.isContentEditable) return NodeFilter.FILTER_REJECT;
+      if (
+        typeof parent.closest === "function" &&
+        parent.closest("select, option, textarea, input, [contenteditable]:not([contenteditable='false'])")
+      ) {
         return NodeFilter.FILTER_REJECT;
       }
       if (parent.closest(`[${MARK_ATTR}]`)) return NodeFilter.FILTER_REJECT;

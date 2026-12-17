@@ -243,5 +243,12 @@ WebDAV is not implemented. Most servers do not answer the CORS preflight that
 `PROPFIND` needs, so it cannot work from an extension origin; the settings page
 says as much rather than offering a control that would fail at runtime.
 
-Credentials live in `chrome.storage.local` and never leave the machine except as
-signed requests. The bucket needs `GET`/`PUT`/`HEAD` in its CORS policy.
+Credentials live in `chrome.storage.local` (unencrypted, local to this browser
+profile) and never leave the machine except as signed requests.
+
+The bucket's CORS policy must allow `GET`, `PUT`, `DELETE` and `HEAD` from the
+extension origin (`chrome-extension://<id>`), allow the headers
+`authorization`, `x-amz-content-sha256`, `x-amz-date`, `content-type`,
+`if-match` and `if-none-match`, and expose the `ETag` response header. Sync
+uses the ETag for conditional writes so one device cannot overwrite a state
+file changed concurrently on another device.
