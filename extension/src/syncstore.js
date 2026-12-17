@@ -169,11 +169,12 @@ async function putWithCondition(client, path, body, condition) {
   try {
     await client.put(path, body, "application/json", condition);
   } catch (error) {
-    const message = String((error && error.message) || error);
-    const corsBlocked =
-      Object.keys(condition).length > 0 &&
-      /Failed to fetch|NetworkError|Load failed/i.test(message);
-    if (!corsBlocked) throw error;
+    // 412 means the object genuinely changed: let the retry loop re-read and
+    // merge. Any other failure with conditional headers (CORS preflight
+    // rejection, an S3-compatible server that rejects If-Match) gets one
+    // unconditional retry so sync is not blocked by optional protection.
+    if (error && error.preconditionFailed) throw error;
+    if (Object.keys(condition).length === 0) throw error;
     await client.put(path, body, "application/json");
   }
 }

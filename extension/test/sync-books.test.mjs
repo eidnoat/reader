@@ -28,6 +28,7 @@ let seq = 0;
 let failNextPut = false;
 let omitEtags = false;
 let blockConditionalHeaders = false;
+let conditionalHttpStatus = 0;
 
 function setBucket(key, body) {
   bucket.set(key, body);
@@ -68,6 +69,9 @@ globalThis.fetch = async (url, init = {}) => {
     requests.push({ method, key, ifMatch, ifNoneMatch });
     if (blockConditionalHeaders && (ifMatch || ifNoneMatch)) {
       throw new TypeError("Failed to fetch");
+    }
+    if (conditionalHttpStatus && (ifMatch || ifNoneMatch)) {
+      return { ok: false, status: conditionalHttpStatus, text: async () => "" };
     }
     if (failNextPut) {
       failNextPut = false;
@@ -134,6 +138,7 @@ function freshBucket() {
   failNextPut = false;
   omitEtags = false;
   blockConditionalHeaders = false;
+  conditionalHttpStatus = 0;
   setBucket(
     "Reader/books/book-1/state.json",
     JSON.stringify({
@@ -301,4 +306,16 @@ test("a bucket CORS policy blocking conditional headers still uploads", async ()
   const puts = requests.filter((r) => r.method === "PUT" && r.key.includes("book-1"));
   assert.equal(puts.length, 2, "conditional attempt followed by unconditional fallback");
   assert.equal(puts[1].ifMatch, null);
+});
+
+test("a server rejecting conditional headers with 4xx/5xx still syncs", async () => {
+  freshBucket();
+  conditionalHttpStatus = 501;
+  const store = memoryStore([
+    bookEntry("app-1", "exchange", 200, { deletedAt: 200, updatedAt: 200 }),
+  ]);
+  const result = await syncAll(store, settings);
+  assert.deepEqual(result.failures, []);
+  const written = JSON.parse(bucket.get("Reader/books/book-1/state.json"));
+  assert.equal(written.vocabEntries.find((e) => e.entryId === "app-1").deletedAt, 200);
 });
