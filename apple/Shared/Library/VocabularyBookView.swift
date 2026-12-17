@@ -242,8 +242,12 @@ struct VocabularyBookView: View {
                 Task {
                     guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
                     let entries = (try? await engine.vocabEntries(lemma: target)) ?? []
+                    let affectedBooks = Set(entries.map(\.bookId).filter { !$0.isEmpty })
                     for entry in entries {
                         _ = try? await engine.vocabRemoveEntry(entryId: entry.entryId)
+                    }
+                    for bookId in affectedBooks {
+                        WebDavActions.triggerBookStateSync(bookId: bookId)
                     }
                     detailLemma = nil
                     NotificationCenter.default.post(name: .readerVocabDidChange, object: "vocabBook")

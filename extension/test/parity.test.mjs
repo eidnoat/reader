@@ -93,3 +93,12 @@ test("mastery matches the reader on equal timestamps", () => {
   assert.equal(byLemma["newer-local"], null, "newer local wins");
   assert.equal(byLemma["newer-remote"], null, "newer remote wins, including un-mastering");
 });
+
+test("a newer remote tombstone removes the local live source", () => {
+  const local = [entry("e1", 10, "still here")];
+  const remote = [entry("e1", 20, "deleted on Android", 20)];
+  const { merged, localChanged } = mergeVocabEntries(local, remote);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].deletedAt, 20);
+  assert.equal(localChanged, true, "the browser must apply the remote deletion");
+});

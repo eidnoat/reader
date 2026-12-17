@@ -102,10 +102,12 @@ struct WordDetailSheet: View {
         if !entry.wordForm.isEmpty {
             preservedWordForm = entry.wordForm
         }
-        deleteEntry(entry.entryId)
+        deleteEntry(entry)
     }
 
-    private func deleteEntry(_ entryId: String) {
+    private func deleteEntry(_ entry: VocabEntryDto) {
+        let entryId = entry.entryId
+        let bookId = entry.bookId
         isCollecting = true
         Task {
             guard let engine = try? ReaderEngineHolder.shared.engine() else {
@@ -113,6 +115,11 @@ struct WordDetailSheet: View {
                 return
             }
             let removed = (try? await engine.vocabRemoveEntry(entryId: entryId)) ?? false
+            if removed, !bookId.isEmpty {
+                // A word can have sources in several books; sync the one this
+                // source belongs to, not just the book currently open.
+                WebDavActions.triggerBookStateSync(bookId: bookId)
+            }
             await MainActor.run {
                 if removed {
                     entries.removeAll { $0.entryId == entryId }
@@ -560,7 +567,7 @@ struct WordDetailSheet: View {
                                                 }
 
                                                 Button {
-                                                    deleteEntry(entry.entryId)
+                                                    deleteEntry(entry)
                                                 } label: {
                                                     Image(systemName: "trash")
                                                         .font(.system(size: 13))

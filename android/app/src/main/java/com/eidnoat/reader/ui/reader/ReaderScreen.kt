@@ -1174,7 +1174,7 @@ fun ReaderScreen(
                                                     }.getOrDefault(false)
                                                     isCollecting = false
                                                     if (removed) {
-                                                        viewModel.onVocabChanged()
+                                                        viewModel.onVocabChanged(listOf(matchingEntry.bookId))
                                                         if (!isPdf) {
                                                             webController.applyVocabMarks(
                                                                 viewModel.currentVocabLexiconJson(),
@@ -1298,11 +1298,14 @@ fun ReaderScreen(
                                         },
                                         onDeleteEntry = { entryId ->
                                             vocabScope.launch {
+                                                val entryBookId = vocabDetailState?.entries
+                                                    ?.firstOrNull { it.entryId == entryId }
+                                                    ?.bookId
                                                 val removed = runCatching {
                                                     ReaderCoreHolder.engine().vocabRemoveEntry(entryId)
                                                 }.getOrDefault(false)
                                                 if (removed) {
-                                                    viewModel.onVocabChanged()
+                                                    viewModel.onVocabChanged(listOfNotNull(entryBookId))
                                                     if (!isPdf) {
                                                         webController.applyVocabMarks(
                                                             viewModel.currentVocabLexiconJson(),
@@ -1342,6 +1345,10 @@ fun ReaderScreen(
                                                         confirmUnsaveWord = false
                                                         vocabScope.launch {
                                                             val current = vocabDetailState?.entries.orEmpty()
+                                                            val affectedBooks = current
+                                                                .map { it.bookId }
+                                                                .filter { it.isNotBlank() }
+                                                                .distinct()
                                                             val ok = current.all { entry ->
                                                                 runCatching {
                                                                     ReaderCoreHolder.engine()
@@ -1349,7 +1356,7 @@ fun ReaderScreen(
                                                                 }.getOrDefault(false)
                                                             }
                                                             if (ok) {
-                                                                viewModel.onVocabChanged()
+                                                                viewModel.onVocabChanged(affectedBooks)
                                                                 if (!isPdf) {
                                                                     webController.applyVocabMarks(
                                                                         viewModel.currentVocabLexiconJson(),

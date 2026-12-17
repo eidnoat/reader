@@ -82,8 +82,6 @@ import uniffi.reader_ffi.VocabDictDto
 import uniffi.reader_ffi.VocabEntryDto
 import uniffi.reader_ffi.VocabWordDto
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 private enum class VocabFilterMode { ALL, LEARNING, MASTERED }
 private enum class VocabSortMode { RECENT, ALPHA }
@@ -144,11 +142,10 @@ fun VocabularyBookScreen(
     }
 
     /// Pushes one book's vocabulary to the remote after a local change.
-    suspend fun syncBook(bookId: String?) {
-        if (bookId == null) return
-        withContext(Dispatchers.IO) {
-            runCatching { WebDavActions.syncBookStateIfEnabled(context, bookId) }
-        }
+    /// Uses the worker's background scope so leaving the screen cannot cancel it.
+    fun syncBook(bookId: String?) {
+        if (bookId.isNullOrBlank()) return
+        WebDavActions.triggerBookStateSync(context, bookId)
     }
 
     suspend fun refresh() {

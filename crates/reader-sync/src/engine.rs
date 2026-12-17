@@ -3057,6 +3057,49 @@ mod tests {
     }
 
     #[test]
+    fn deleted_vocab_entry_tombstone_syncs_to_another_device() {
+        let (url, _log) = start_state_mock_server(RemoteState::default(), true);
+        let cfg = sample_cfg(&url);
+        let book_id = "web:wikipedia.org";
+
+        let storage_a = Storage::open_in_memory().unwrap();
+        storage_a
+            .upsert_book(&reader_model::web_site_book(book_id, 10))
+            .unwrap();
+        let e = VocabEntry {
+            entry_id: "e1".into(),
+            lemma: "the".into(),
+            word_form: "the".into(),
+            book_id: book_id.into(),
+            section_index: 0,
+            locator: "web|https://en.wikipedia.org/a|p1|Title".into(),
+            sentence: "the".into(),
+            created_at: 100,
+            updated_at: 100,
+            deleted_at: None,
+        };
+        storage_a.vocab_upsert_entry(&e).unwrap();
+        sync_book_state(&storage_a, &cfg, book_id).unwrap();
+
+        let storage_b = Storage::open_in_memory().unwrap();
+        storage_b
+            .upsert_book(&reader_model::web_site_book(book_id, 20))
+            .unwrap();
+        sync_book_state(&storage_b, &cfg, book_id).unwrap();
+        assert_eq!(storage_b.vocab_entries_for_lemma("the").unwrap().len(), 1);
+
+        assert!(storage_b.vocab_remove_entry("e1", 200).unwrap());
+        let up = sync_book_state(&storage_b, &cfg, book_id).unwrap();
+        assert_eq!(up.result.states_uploaded, 1);
+
+        sync_book_state(&storage_a, &cfg, book_id).unwrap();
+        assert!(storage_a.vocab_entries_for_lemma("the").unwrap().is_empty());
+        let all = storage_a.vocab_entries_for_book(book_id, true).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].deleted_at, Some(200));
+    }
+
+    #[test]
     fn is_backend_configured_checks_webdav_and_s3_fields() {
         let mut dav = WebDavConfig::default();
         assert!(!is_backend_configured(&dav));
