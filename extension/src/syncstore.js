@@ -151,6 +151,23 @@ function explainNetworkError(error) {
  * visible one.
  */
 const MAX_SYNC_RETRIES = 3;
+const MAX_SYNC_WORKERS = 4;
+
+async function runBounded(items, limit, worker) {
+  const results = new Array(items.length);
+  let next = 0;
+  const run = async () => {
+    for (;;) {
+      const index = next;
+      next += 1;
+      if (index >= items.length) return;
+      results[index] = await worker(items[index], index);
+    }
+  };
+  const size = Math.min(limit, items.length);
+  await Promise.all(Array.from({ length: size }, run));
+  return results;
+}
 
 /** Preconditions for writing over the version just read. */
 function writeCondition(remote) {
@@ -187,6 +204,7 @@ export async function syncSiteBook(client, store, bookId) {
   const path = statePath(bookId);
   let pulled = false;
   let pushed = false;
+  let rejectedCondition = null;
   for (let attempt = 0; attempt < MAX_SYNC_RETRIES; attempt += 1) {
     const remote = await client.getWithEtag(path);
     const remoteRaw = remote.status === "found" ? remote.body : null;
@@ -205,18 +223,28 @@ export async function syncSiteBook(client, store, bookId) {
       // preferences live in the same file, and replacing it wholesale would wipe
       // them. Site books happen to hold only vocabulary, real books do not.
       const payload = JSON.stringify(buildRemoteState(merged, remoteState));
-      try {
-        await putWithCondition(client, path, payload, writeCondition(remote));
+      const condition = writeCondition(remote);
+      const conditionKey = JSON.stringify(condition);
+      if (rejectedCondition !== null && rejectedCondition === conditionKey) {
+        // The remote ETag did not change but the server still rejected this
+        // exact precondition; its If-Match semantics are incompatible.
+        await client.put(path, payload, "application/json");
         pushed = true;
-      } catch (error) {
-        if (error && error.preconditionFailed) {
-          if (attempt < MAX_SYNC_RETRIES - 1) continue;
-          // Some S3-compatible servers return 412 for every If-Match even when
-          // the ETag matches; do not leave the local change unsynced forever.
-          await client.put(path, payload, "application/json");
+      } else {
+        try {
+          await putWithCondition(client, path, payload, condition);
           pushed = true;
-        } else {
-          throw error;
+        } catch (error) {
+          if (error && error.preconditionFailed) {
+            if (attempt < MAX_SYNC_RETRIES - 1) {
+              rejectedCondition = conditionKey;
+              continue;
+            }
+            await client.put(path, payload, "application/json");
+            pushed = true;
+          } else {
+            throw error;
+          }
         }
       }
     }
@@ -230,6 +258,7 @@ export async function syncWordStatuses(client, store) {
   const path = "vocab_status.json";
   let pulled = false;
   let pushed = false;
+  let rejectedCondition = null;
   for (let attempt = 0; attempt < MAX_SYNC_RETRIES; attempt += 1) {
     const remote = await client.getWithEtag(path);
     const remoteRaw = remote.status === "found" ? remote.body : null;
@@ -243,16 +272,26 @@ export async function syncWordStatuses(client, store) {
     }
     if (remoteChanged) {
       const payload = JSON.stringify(buildRemoteWordStatuses(merged));
-      try {
-        await putWithCondition(client, path, payload, writeCondition(remote));
+      const condition = writeCondition(remote);
+      const conditionKey = JSON.stringify(condition);
+      if (rejectedCondition !== null && rejectedCondition === conditionKey) {
+        await client.put(path, payload, "application/json");
         pushed = true;
-      } catch (error) {
-        if (error && error.preconditionFailed) {
-          if (attempt < MAX_SYNC_RETRIES - 1) continue;
-          await client.put(path, payload, "application/json");
+      } else {
+        try {
+          await putWithCondition(client, path, payload, condition);
           pushed = true;
-        } else {
-          throw error;
+        } catch (error) {
+          if (error && error.preconditionFailed) {
+            if (attempt < MAX_SYNC_RETRIES - 1) {
+              rejectedCondition = conditionKey;
+              continue;
+            }
+            await client.put(path, payload, "application/json");
+            pushed = true;
+          } else {
+            throw error;
+          }
         }
       }
     }
@@ -283,12 +322,16 @@ export async function syncAll(store, settings = null) {
 
   const books = [];
   const failures = [];
-  for (const bookId of allBookIds) {
+  const bookResults = await runBounded(allBookIds, MAX_SYNC_WORKERS, async (bookId) => {
     try {
-      books.push(await syncSiteBook(client, store, bookId));
+      return { result: await syncSiteBook(client, store, bookId) };
     } catch (error) {
-      failures.push({ bookId, error: describeError(error) });
+      return { failure: { bookId, error: describeError(error) } };
     }
+  });
+  for (const outcome of bookResults) {
+    if (outcome.failure) failures.push(outcome.failure);
+    else if (outcome.result) books.push(outcome.result);
   }
 
   let statuses = null;

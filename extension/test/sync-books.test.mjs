@@ -77,7 +77,7 @@ globalThis.fetch = async (url, init = {}) => {
     if (alwaysPreconditionFailed && (ifMatch || ifNoneMatch)) {
       return { ok: false, status: 412, text: async () => "" };
     }
-    if (failNextPut) {
+    if (failNextPut && key.includes("book-1")) {
       failNextPut = false;
       const current = bucket.get(key);
       if (current) {
