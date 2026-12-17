@@ -325,14 +325,6 @@ export class S3Client {
       const body = await put.text().catch(() => "");
       return { ok: false, status: put.status, body };
     }
-    if (!responseHeader(put, "etag")) {
-      return {
-        ok: false,
-        error:
-          "Write check succeeded, but the ETag response header is not readable. " +
-          "Add ETag to the bucket's CORS Access-Control-Expose-Headers.",
-      };
-    }
     const del = await this.request("DELETE", probe);
     if (!del.ok && del.status !== 404) {
       const body = await del.text().catch(() => "");
