@@ -67,10 +67,11 @@ test("the status line names the backend when active", () => {
   const body = fn.slice(0, fn.indexOf("\n}"));
   assert.match(body, /"S3"/);
   assert.match(body, /bucket/);
-  const state = page.slice(page.indexOf("function syncStateChanged()"));
-  assert.match(state.slice(0, 900), /● \$\{backendLabel\(\)\}/);
+  const stateStart = page.indexOf("function syncStateChanged()");
+  const state = page.slice(stateStart, page.indexOf("\n}", stateStart));
+  assert.match(state, /● \$\{backendLabel\(\)\}/);
   // Inactive states explain what is missing rather than showing a bare dot.
-  assert.match(state.slice(0, 900), /Not configured/);
+  assert.match(state, /Not configured/);
 });
 
 test("there is no separate Last sync section", () => {
@@ -166,4 +167,29 @@ test("the status line shows the effective bucket", () => {
   const fn = page.slice(page.indexOf("function backendLabel()"));
   const body = fn.slice(0, fn.indexOf("\n}"));
   assert.match(body, /fieldValue\("bucket"\) \|\| DEFAULT_BUCKET/);
+});
+
+test("an empty bucket shows the default as its label", () => {
+  // Not "Bucket (reader)": the label is the effective value, so the reader sees
+  // which bucket will be used without decoding a parenthetical.
+  assert.match(html, /<label for="bucket" id="bucketLabel">reader<\/label>/);
+  assert.match(page, /bucketLabelEl\.textContent = fieldValue\("bucket"\) \|\| DEFAULT_BUCKET/);
+  // Typing must refresh it.
+  assert.match(page, /bucketEl\.addEventListener\("input", syncStateChanged\)/);
+});
+
+test("required fields are marked in the UI", () => {
+  for (const field of ["endpoint", "accessKey", "secretKey"]) {
+    const label = html.match(new RegExp(`<label for="${field}">([^<]*)<span class="req"`));
+    assert.ok(label, `${field} needs a required marker`);
+  }
+  assert.ok(!/for="bucket"[^>]*>[^<]*<span class="req"/.test(html), "bucket is optional");
+});
+
+test("a disabled Save explains what is missing", () => {
+  assert.match(html, /id="missingHint" hidden/);
+  assert.match(page, /missingHintEl\.hidden = !\(on && missing\)/);
+  assert.match(page, /Fill in \$\{missing\} to save/);
+  // Separate from #status, which reports save results and must not be clobbered.
+  assert.doesNotMatch(page, /setStatus\(`Fill in/);
 });

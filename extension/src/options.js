@@ -8,6 +8,9 @@ const enabledEl = document.getElementById("enabled");
 const syncDetailsEl = document.getElementById("syncDetails");
 const backendStatusEl = document.getElementById("backendStatus");
 const saveEl = document.getElementById("save");
+const bucketLabelEl = document.getElementById("bucketLabel");
+const bucketEl = document.getElementById("bucket");
+const missingHintEl = document.getElementById("missingHint");
 
 /**
  * Fields with no sensible default.
@@ -52,6 +55,17 @@ function syncStateChanged() {
   }
   saveEl.disabled = !active;
 
+  // An empty bucket is not a gap to fill: it means the default. Showing that
+  // value as the label makes the effective bucket visible without asking the
+  // reader to guess.
+  bucketLabelEl.textContent = fieldValue("bucket") || DEFAULT_BUCKET;
+
+  // Say why Save is unavailable, so a grey button reads as conditional rather
+  // than broken. Kept separate from `#status`, which reports save results.
+  const missing = missingFields();
+  missingHintEl.hidden = !(on && missing);
+  if (on && missing) missingHintEl.textContent = `Fill in ${missing} to save.`;
+
   backendStatusEl.textContent = active
     ? `● ${backendLabel()}`
     : complete
@@ -60,6 +74,14 @@ function syncStateChanged() {
         ? "● Not configured — fill in the fields below"
         : "● Not configured";
   backendStatusEl.dataset.active = String(active);
+}
+
+/** Field names still empty, for the "what is missing" hint. */
+function missingFields() {
+  const labels = { endpoint: "Endpoint", accessKey: "Access key", secretKey: "Secret key" };
+  const missing = REQUIRED.filter((id) => !fieldValue(id)).map((id) => labels[id] || id);
+  if (missing.length <= 1) return missing.join("");
+  return `${missing.slice(0, -1).join(", ")} and ${missing[missing.length - 1]}`;
 }
 
 /** `S3 · host / bucket`, mirroring the reader's "● provider · endpoint" line. */
@@ -230,6 +252,7 @@ enabledEl.addEventListener("change", async () => {
 for (const id of REQUIRED) {
   document.getElementById(id).addEventListener("input", syncStateChanged);
 }
+bucketEl.addEventListener("input", syncStateChanged);
 syncStateChanged();
 
 // Populate the form from storage. Without this the page opened with every

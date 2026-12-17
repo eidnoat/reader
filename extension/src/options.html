@@ -157,6 +157,12 @@
       .backend-status[data-active="true"] { color: var(--ok); }
 
       #save:disabled { opacity: .45; cursor: default; }
+
+      /* Required marker and the bucket's default hint. */
+      .req { color: var(--danger); margin-left: 2px; }
+      /* Shown only while Save is disabled for missing fields. */
+      #missingHint { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
+      #missingHint[hidden] { display: none; }
       #lastSync { margin: 10px 0 0; }
       #lastSync:empty { display: none; }
 
@@ -193,17 +199,22 @@
         <p class="backend-status" id="backendStatus">● Not configured</p>
 
         <div id="syncDetails" class="greyable">
-          <label for="endpoint">Endpoint</label>
-          <input type="url" id="endpoint" placeholder="https://s3.example.com" />
+          <!-- Required fields carry a marker: without it a disabled Save looks
+               broken rather than conditional. -->
+          <label for="endpoint">Endpoint <span class="req" aria-hidden="true">*</span></label>
+          <input type="url" id="endpoint" placeholder="https://s3.example.com" required />
 
-          <label for="bucket">Bucket</label>
+          <!-- Not required: the reader's DEFAULT_S3_BUCKET applies. An empty
+               field shows the default as its label, so the effective value is
+               visible without a parenthetical. -->
+          <label for="bucket" id="bucketLabel">reader</label>
           <input type="text" id="bucket" placeholder="reader" />
 
-          <label for="accessKey">Access key</label>
-          <input type="text" id="accessKey" autocomplete="off" />
+          <label for="accessKey">Access key <span class="req" aria-hidden="true">*</span></label>
+          <input type="text" id="accessKey" autocomplete="off" required />
 
-          <label for="secretKey">Secret key</label>
-          <input type="password" id="secretKey" autocomplete="off" />
+          <label for="secretKey">Secret key <span class="req" aria-hidden="true">*</span></label>
+          <input type="password" id="secretKey" autocomplete="off" required />
 
           <!-- Grouped exactly as the reader's Cloud Sync pane: the common fields
                above, everything unusual behind Advanced Settings. -->
@@ -228,6 +239,7 @@
           <button class="primary" id="save">Save</button>
           <span id="status"></span>
         </div>
+        <p class="hint" id="missingHint" hidden></p>
 
         <p class="hint" id="lastSync"></p>
       </fieldset>
