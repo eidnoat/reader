@@ -184,7 +184,9 @@ export class S3Client {
     const signed = await this.sign({ method, path, query, body });
     const headers = { ...signed.headers, ...(extraHeaders || {}) };
     if (contentType) headers["content-type"] = contentType;
-    const init = { method, headers };
+    // S3 state changes out-of-band (another device writes the same key), so a
+    // cached GET would return a stale body/ETag and make If-Match fail forever.
+    const init = { method, headers, cache: "no-store" };
     if (body != null) init.body = body;
     return fetch(signed.url, init);
   }

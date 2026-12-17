@@ -155,9 +155,13 @@ const MAX_SYNC_RETRIES = 3;
 /** Preconditions for writing over the version just read. */
 function writeCondition(remote) {
   if (remote.status === "notFound") return { ifNoneMatch: "*" };
-  if (remote.status === "found" && remote.etag) return { ifMatch: remote.etag };
-  // Older configurations may predate the ETag CORS requirement; keep sync
-  // working with an unconditional write rather than losing every local edit.
+  const etag = remote.etag || "";
+  // HTTP If-Match uses strong comparison; a weak ETag can never satisfy it.
+  // The native client strips W/ only for cache comparison and writes
+  // unconditionally, so fall back to the same behavior for weak tags.
+  if (remote.status === "found" && etag && !/^W\//i.test(etag.trim())) {
+    return { ifMatch: etag };
+  }
   return {};
 }
 

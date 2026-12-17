@@ -290,3 +290,23 @@ test("testWrite checks write/delete with a probe object", async () => {
   assert.match(calls[0].path, /^\.reader-write-probe-/);
   assert.equal(calls[1].path, calls[0].path);
 });
+
+test("S3 requests bypass the browser HTTP cache", async () => {
+  const original = globalThis.fetch;
+  let seen = null;
+  globalThis.fetch = async (_url, init) => {
+    seen = init;
+    return {
+      status: 200,
+      ok: true,
+      headers: { get: () => null },
+      text: async () => "ok",
+    };
+  };
+  try {
+    assert.equal(await client().get("x"), "ok");
+  } finally {
+    globalThis.fetch = original;
+  }
+  assert.equal(seen.cache, "no-store");
+});
