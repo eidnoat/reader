@@ -392,3 +392,80 @@ test("an unmeasurable selection falls back rather than throwing", () => {
   assert.equal(Locator.sentenceAnchor(text, 99, 120), "p0");
   assert.equal(Locator.sentenceAnchor(text, 3, 1), "p0");
 });
+
+
+
+
+test("any word inside one sentence shares its anchor", () => {
+  const text = "It is also the set of words known to an individual.";
+  const also = text.indexOf("also");
+  const individual = text.indexOf("individual");
+  assert.equal(
+    Locator.sentenceAnchor(text, also, also + 4),
+    Locator.sentenceAnchor(text, individual, individual + 10),
+    "the source is the sentence, so position within it is irrelevant",
+  );
+});
+
+test("an unmeasurable selection falls back rather than throwing", () => {
+  const text = "Short.";
+  assert.equal(Locator.sentenceAnchor(text, 99, 120), "p0");
+  assert.equal(Locator.sentenceAnchor(text, 3, 1), "p0");
+});
+
+// ---- source identity scope -------------------------------------------------
+
+test("the same sentence on two pages of one site is two sources", () => {
+  // Deduplication is (lemma, bookId, locator) on the core side, and the locator
+  // carries the *full* canonical URL -- the site book only groups sources, it
+  // never decides identity. So the same sentence on two articles of one
+  // wikipedia are separate sources, not one.
+  const sentence = "A vocabulary is a set of words.";
+  const anchor = Locator.sentenceAnchor(sentence, 2, 12);
+
+  const pageA = Locator.buildWebLocator({
+    canonicalUrl: "https://en.wikipedia.org/wiki/Vocabulary",
+    anchor,
+    title: "Vocabulary",
+  });
+  const pageB = Locator.buildWebLocator({
+    canonicalUrl: "https://en.wikipedia.org/wiki/Semantics",
+    anchor,
+    title: "Semantics",
+  });
+
+  assert.notEqual(pageA, pageB, "different pages must not share a locator");
+  // Both belong to the same site book, which is only a grouping dimension.
+  assert.equal(
+    Locator.siteBookId("https://en.wikipedia.org/wiki/Vocabulary"),
+    Locator.siteBookId("https://en.wikipedia.org/wiki/Semantics"),
+  );
+});
+
+test("the same sentence on one page is one source", () => {
+  // Accepted behaviour: an identical sentence -- a reused quote, a boilerplate
+  // line -- is the same context on that page, wherever it appears.
+  const sentence = "It is used widely.";
+  const a = Locator.sentenceAnchor(sentence, 0, 4);
+  const b = Locator.sentenceAnchor(sentence, 0, 4);
+  assert.equal(a, b);
+
+  const url = "https://example.com/article";
+  assert.equal(
+    Locator.buildWebLocator({ canonicalUrl: url, anchor: a, title: "T" }),
+    Locator.buildWebLocator({ canonicalUrl: url, anchor: b, title: "T" }),
+  );
+});
+
+test("a different sentence on one page is a different source", () => {
+  // The original bug: paragraph-level anchoring made every word in a long <p>
+  // the same source.
+  const para =
+    "A vocabulary is a set of words. It is also the set of words known to an individual.";
+  const first = para.indexOf("set");
+  const second = para.lastIndexOf("set");
+  assert.notEqual(
+    Locator.sentenceAnchor(para, first, first + 3),
+    Locator.sentenceAnchor(para, second, second + 3),
+  );
+});

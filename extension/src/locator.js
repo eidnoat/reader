@@ -211,15 +211,28 @@ function sentenceAnchor(text, start, end) {
   if (typeof text !== "string" || start < 0 || end > text.length || end < start) {
     return "p0";
   }
+  const span = sentenceSpan(text, start, end);
+  const sentence = normalizeWhitespace(text.slice(span.start, span.end));
+  if (!sentence) return "p0";
+
+  // A source is one sentence on one page. Hashing the paragraph (the original
+  // bug) collapsed every word in a long <p> into a single source, so collecting
+  // "the" in the first sentence marked the whole paragraph collected.
+  //
+  // Identical sentences are deliberately the same source, wherever they appear:
+  // a reused quote or boilerplate line is the same context, and treating it as
+  // new each time would fill the card with duplicates that read identically.
+  return `p${fnv1a32(sentence.slice(0, 512)).toString(16).padStart(8, "0")}`;
+}
+
+/** Sentence boundaries around `[start, end)` inside `text`. */
+function sentenceSpan(text, start, end) {
   let sentenceStart = start;
   while (sentenceStart > 0 && !SENTENCE_END.test(text[sentenceStart - 1])) sentenceStart -= 1;
   let sentenceEnd = end;
   while (sentenceEnd < text.length && !SENTENCE_END.test(text[sentenceEnd])) sentenceEnd += 1;
   if (sentenceEnd < text.length) sentenceEnd += 1;
-
-  const sentence = normalizeWhitespace(text.slice(sentenceStart, sentenceEnd));
-  if (!sentence) return "p0";
-  return `p${fnv1a32(sentence.slice(0, 512)).toString(16).padStart(8, "0")}`;
+  return { start: sentenceStart, end: sentenceEnd };
 }
 
 /** Titles are display data; keep them one segment and reasonably short. */
