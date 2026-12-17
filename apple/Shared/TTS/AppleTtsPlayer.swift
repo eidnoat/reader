@@ -75,7 +75,7 @@ final class AppleTtsPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     static func saveBookRate(bookId: String, rate: Double) {
         let clamped = clampTtsRate(rate)
         try? ReaderEngineHolder.shared.engine().setBookTtsRate(bookId: bookId, rate: clamped)
-        WebDavActions.triggerDebouncedBookStateSync(bookId: bookId)
+        CloudSyncActions.triggerDebouncedBookStateSync(bookId: bookId)
     }
 
     func setAutoFollow(_ autoFollow: Bool) {

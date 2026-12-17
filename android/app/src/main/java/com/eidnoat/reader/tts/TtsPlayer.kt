@@ -28,7 +28,7 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.eidnoat.reader.R
 import com.eidnoat.reader.core.ReaderCoreHolder
-import com.eidnoat.reader.ui.webdav.WebDavActions
+import com.eidnoat.reader.ui.cloudsync.CloudSyncActions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -438,7 +438,7 @@ object TtsPlayer {
         val clamped = clampTtsRate(rate)
         scope.launch(Dispatchers.IO) {
             runCatching { ReaderCoreHolder.engine().setBookTtsRate(bookId, clamped) }
-            WebDavActions.triggerDebouncedBookStateSync(ctx.applicationContext, bookId)
+            CloudSyncActions.triggerDebouncedBookStateSync(ctx.applicationContext, bookId)
         }
     }
 

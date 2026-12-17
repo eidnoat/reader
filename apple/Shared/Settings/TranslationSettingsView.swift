@@ -60,7 +60,7 @@ struct TranslationSettingsView: View {
                                 cur.updatedAt = Int64(Date().timeIntervalSince1970 * 1000)
                                 let engine = try? ReaderEngineHolder.shared.engine()
                                 _ = try? await engine?.translationSaveConfig(cfg: cur)
-                                if cloudSyncEnabled, let wd = try? await WebDavActions.loadConfig() {
+                                if cloudSyncEnabled, let wd = try? await CloudSyncActions.loadConfig() {
                                     let secDto = TranslationSecretsDto(
                                         apiKey: savedSecrets.apiKey,
                                         extraHeaders: savedSecrets.extraHeaders.map {
@@ -68,7 +68,7 @@ struct TranslationSettingsView: View {
                                         }
                                     )
                                     _ = try? await engine?.translationSyncConfig(
-                                        webdavCfg: wd,
+                                        syncCfg: wd,
                                         secrets: secDto,
                                         syncKeyB64: nil,
                                         syncSaltB64: nil
@@ -270,10 +270,6 @@ struct TranslationSettingsView: View {
                         .font(.footnote)
                         .foregroundColor(testFeedbackIsError ? .red : .green)
                 }
-            }
-            .disabled(!formEnabled)
-
-            Section {
                 let saveAllowed = !busy && formEnabled && TranslationHelpers.canSaveDraft(
                     draftPreset: preset,
                     draftBaseUrl: baseUrl,
@@ -324,6 +320,8 @@ struct TranslationSettingsView: View {
                 .listRowBackground(Color.clear)
                 #endif
             }
+            .disabled(!formEnabled)
+
                 }
                 #if os(macOS)
                 .formStyle(.grouped)
@@ -413,7 +411,7 @@ struct TranslationSettingsView: View {
         let sec = shouldLoadSecrets
             ? KeychainCredentialStore.shared.loadTranslationSecrets()
             : KeychainCredentialStore.TranslationSecretsData()
-        let cloudOn = await WebDavActions.isCloudSyncEnabled()
+        let cloudOn = await CloudSyncActions.isCloudSyncEnabled()
 
         savedConfig = cfg
         savedSecrets = sec
@@ -477,9 +475,9 @@ struct TranslationSettingsView: View {
             )
             KeychainCredentialStore.shared.saveTranslationSecrets(secData)
             _ = try await engine.translationSaveConfig(cfg: dto)
-            if cloudSyncEnabled, let wd = try? await WebDavActions.loadConfig() {
+            if cloudSyncEnabled, let wd = try? await CloudSyncActions.loadConfig() {
                 _ = try? await engine.translationSyncConfig(
-                    webdavCfg: wd,
+                    syncCfg: wd,
                     secrets: secDto,
                     syncKeyB64: nil,
                     syncSaltB64: nil

@@ -1,6 +1,6 @@
 import Foundation
 
-enum WebDavAction: Equatable {
+enum CloudSyncAction: Equatable {
     case save
     case test
     case sync
@@ -8,23 +8,23 @@ enum WebDavAction: Equatable {
 }
 
 @MainActor
-final class WebDavViewModel: ObservableObject {
-    @Published var config = WebDavActions.emptyConfig()
-    @Published var persistedConfig: WebDavConfigDto? = nil
+final class CloudSyncViewModel: ObservableObject {
+    @Published var config = CloudSyncActions.emptyConfig()
+    @Published var persistedConfig: SyncConfigDto? = nil
     @Published var loaded = false
-    @Published var activeAction: WebDavAction? = nil
+    @Published var activeAction: CloudSyncAction? = nil
     @Published var toastMessage: String?
 
     var busy: Bool { activeAction != nil }
 
     /// One predicate for Save, the status line and cleanup: S3 needs endpoint +
-    /// access key + secret; WebDAV needs a server URL. Bucket is excluded
-    /// because `effective_s3_bucket` falls back to "reader".
-    var configComplete: Bool { WebDavActions.isSyncConfigured(config) }
+    /// access key + secret. Bucket is excluded because `effective_s3_bucket`
+    /// falls back to "reader".
+    var configComplete: Bool { CloudSyncActions.isSyncConfigured(config) }
 
     init() {
         Task {
-            if let cfg = try? await WebDavActions.loadConfig() {
+            if let cfg = try? await CloudSyncActions.loadConfig() {
                 self.config = cfg
                 if cfg.enabled {
                     self.persistedConfig = cfg
@@ -43,7 +43,7 @@ final class WebDavViewModel: ObservableObject {
     /// back on the next visit looking like stored configuration. iOS pushes the
     /// view and reloads anyway; making it explicit keeps both platforms the same.
     func reloadFromPersisted() {
-        config = persistedConfig ?? WebDavActions.emptyConfig()
+        config = persistedConfig ?? CloudSyncActions.emptyConfig()
     }
 
     func setCloudSyncEnabled(_ enabled: Bool) {
@@ -53,14 +53,14 @@ final class WebDavViewModel: ObservableObject {
     }
 
     /// Turning sync off deletes the stored configuration and credentials, then
-    /// resets the whole form (including the selected provider) to defaults.
+    /// resets the whole form to defaults.
     ///
     /// State only changes after the clear succeeds so a failed write cannot
     /// leave the screen claiming sync is off while the old config still syncs.
     func disableCloudSync() {
         runAction(.disable, labelKey: "sync_label_turn_off") {
-            try await WebDavActions.clearConfig()
-            self.config = WebDavActions.emptyConfig()
+            try await CloudSyncActions.clearConfig()
+            self.config = CloudSyncActions.emptyConfig()
             self.persistedConfig = nil
             return L10n.string("sync_disabled")
         }
@@ -70,15 +70,15 @@ final class WebDavViewModel: ObservableObject {
         runAction(.save, labelKey: "sync_label_save", onSuccess: onSynced) {
             var draft = self.config
             draft.enabled = true
-            try await ReaderEngineHolder.shared.engine().testWebdavConnection(cfg: draft)
-            try await WebDavActions.saveConfig(draft)
+            try await ReaderEngineHolder.shared.engine().testSyncConnection(cfg: draft)
+            try await CloudSyncActions.saveConfig(draft)
             self.config = draft
             self.persistedConfig = draft
             // Saving already succeeded; a sync/network failure must not be
             // reported as a failed save, or the user retries a stored config.
             let outcome: SyncOutcomeDto
             do {
-                outcome = try await WebDavActions.syncNow()
+                outcome = try await CloudSyncActions.syncNow()
             } catch {
                 return L10n.format("sync_saved_sync_failed_fmt", error.localizedDescription)
             }
@@ -98,7 +98,7 @@ final class WebDavViewModel: ObservableObject {
     }
 
     private func runAction(
-        _ action: WebDavAction,
+        _ action: CloudSyncAction,
         labelKey: String,
         onSuccess: (() -> Void)? = nil,
         block: @escaping () async throws -> String

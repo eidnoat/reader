@@ -54,14 +54,14 @@ import com.eidnoat.reader.ui.reader.BUILTIN_THEME_PRESETS
 import com.eidnoat.reader.ui.reader.ViewSettingsState
 import com.eidnoat.reader.ui.reader.resolveReaderPalette
 import com.eidnoat.reader.ui.reader.themePresetLabel
-import com.eidnoat.reader.ui.webdav.WebDavActions
+import com.eidnoat.reader.ui.cloudsync.CloudSyncActions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.reader_ffi.TranslationCacheStatsDto
 import uniffi.reader_ffi.TranslationConfigDto
 import uniffi.reader_ffi.TtsCacheStatsDto
-import uniffi.reader_ffi.WebDavConfigDto
+import uniffi.reader_ffi.SyncConfigDto
 import kotlin.math.roundToInt
 
 private data class SettingsMainSnapshot(
@@ -69,7 +69,7 @@ private data class SettingsMainSnapshot(
     val translationStats: TranslationCacheStatsDto? = null,
     val translationConfig: TranslationConfigDto? = null,
     val translationApiKey: String = "",
-    val webdav: WebDavConfigDto? = null,
+    val syncConfig: SyncConfigDto? = null,
     val defaultSettings: ViewSettingsState? = null,
 )
 
@@ -108,7 +108,7 @@ fun SettingsScreen(
     val ttsStats = snapshot.ttsStats
     val translationStats = snapshot.translationStats
     val translationConfig = snapshot.translationConfig
-    val webdav = snapshot.webdav
+    val syncConfig = snapshot.syncConfig
     val defaultSettings = snapshot.defaultSettings
 
     suspend fun reload() {
@@ -125,7 +125,7 @@ fun SettingsScreen(
                 translationStats = runCatching { engine.getTranslationCacheStats() }.getOrNull(),
                 translationConfig = trCfg,
                 translationApiKey = sec.apiKey,
-                webdav = runCatching { WebDavActions.loadConfig(ctx) }.getOrNull(),
+                syncConfig = runCatching { CloudSyncActions.loadConfig(ctx) }.getOrNull(),
                 defaultSettings = runCatching {
                     ViewSettingsState.fromJson(engine.getViewSettingsJson(isTablet, null))
                 }.getOrNull(),
@@ -210,17 +210,16 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
-                val wd = webdav
-                val isS3 = wd?.backend == "s3"
-                val providerName = stringResource(if (isS3) R.string.sync_provider_s3 else R.string.sync_provider_webdav)
+                val wd = syncConfig
+                val providerName = stringResource(R.string.sync_provider_s3)
                 val active = wd != null && wd.enabled &&
-                    com.eidnoat.reader.ui.webdav.WebDavActions.isSyncConfigured(wd)
+                    com.eidnoat.reader.ui.cloudsync.CloudSyncActions.isSyncConfigured(wd)
                 Text(
                     text = if (active && wd != null) {
                         stringResource(
                             R.string.settings_cloud_sync_enabled_fmt,
                             providerName,
-                            com.eidnoat.reader.ui.webdav.WebDavActions.syncTargetLabel(wd),
+                            com.eidnoat.reader.ui.cloudsync.CloudSyncActions.syncTargetLabel(wd),
                             wd.rootPath,
                         )
                     } else {

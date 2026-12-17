@@ -23,7 +23,6 @@ yet. See "Status" below.
 | Offline dictionary (ECDICT / Tatoeba) | ✅ |
 | Phonetic, grouped senses, examples in the card | ✅ |
 | S3 sync (sources + mastery, LWW) | ✅ |
-| WebDAV sync | ❌ unsupported by browser CORS (see below) |
 | Stable-title cache | ✅ |
 | Example-translation button | ❌ out of scope (needs the user's LLM key) |
 
@@ -238,10 +237,6 @@ as `vocab_status.json`, both shaped exactly like the Rust `RemoteState` /
 - sources are keyed by `entryId` with last-writer-wins on `updatedAt`;
 - soft-deleted rows travel as tombstones so a deletion is not resurrected;
 - mastery is keyed by lemma, with `masteredAt: null` propagating an un-master.
-
-WebDAV is not implemented. Most servers do not answer the CORS preflight that
-`PROPFIND` needs, so it cannot work from an extension origin; the settings page
-says as much rather than offering a control that would fail at runtime.
 
 Credentials live in `chrome.storage.local` (unencrypted, local to this browser
 profile) and never leave the machine except as signed requests.

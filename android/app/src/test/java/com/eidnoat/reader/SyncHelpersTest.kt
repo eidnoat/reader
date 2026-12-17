@@ -1,9 +1,6 @@
 package com.eidnoat.reader
 
-import com.eidnoat.reader.ui.webdav.BookStateSyncCoalescer
-import com.eidnoat.reader.ui.webdav.isImportableName
-import com.eidnoat.reader.ui.webdav.normalizeRemoteDir
-import com.eidnoat.reader.ui.webdav.parentRemoteDir
+import com.eidnoat.reader.ui.cloudsync.BookStateSyncCoalescer
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -19,29 +16,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class WebDavHelpersTest {
-    @Test
-    fun normalizesDirs() {
-        assertEquals("/", normalizeRemoteDir(""))
-        assertEquals("/", normalizeRemoteDir("/"))
-        assertEquals("/a/b", normalizeRemoteDir(" a/b/ "))
-    }
-
-    @Test
-    fun computesParent() {
-        assertEquals("/", parentRemoteDir("/"))
-        assertEquals("/", parentRemoteDir("/a"))
-        assertEquals("/a", parentRemoteDir("/a/b"))
-    }
-
-    @Test
-    fun importableExtensions() {
-        assertTrue(isImportableName("Book.EPUB"))
-        assertTrue(isImportableName("a.txt"))
-        assertFalse(isImportableName("a.zip"))
-        assertFalse(isImportableName("noext"))
-    }
-
+class SyncHelpersTest {
     @Test
     fun bookStateCoalescerCombinesRapidDebouncedEdits() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

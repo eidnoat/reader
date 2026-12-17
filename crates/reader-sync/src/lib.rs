@@ -1,4 +1,3 @@
-pub mod client;
 pub mod engine;
 mod retry;
 pub mod s3;
@@ -10,13 +9,12 @@ pub use engine::{
     delete_remote_book_with_locks, download_book, download_book_with_client,
     download_book_with_progress, download_book_with_progress_cancellable, download_to,
     download_to_with_client, list_pending_cloud_deletes, list_pending_cloud_state_resets, read_log,
-    remove_pending_cloud_delete, remove_pending_cloud_state_reset, resolve_conflict,
-    resolve_conflict_with_client, resolve_conflict_with_locks, sync_all, sync_all_with_client,
+    remove_pending_cloud_delete, remove_pending_cloud_state_reset, sync_all, sync_all_with_client,
     sync_all_with_locks, sync_all_with_translation, sync_book_state, sync_book_state_with_client,
     sync_book_state_with_locks, sync_library_changes, sync_library_changes_with_client,
     sync_library_changes_with_locks, sync_library_changes_with_translation,
     sync_translation_config, sync_translation_config_with_client, sync_vocab_status,
-    sync_vocab_status_with_client, test_connection, BookStateLocks, ProgressConflict, SyncOutcome,
+    sync_vocab_status_with_client, test_connection, BookStateLocks, SyncOutcome,
 };
 pub use translation::{
     decrypt_translation_secrets, derive_sync_key_from_passphrase, derive_sync_key_with_salt,
@@ -27,8 +25,7 @@ pub use translation::{
     TRANSLATION_CONFIG_KV_KEY, TRANSLATION_PENDING_REMOTE_KV_KEY,
 };
 
-use client::WebDavClient;
-use reader_model::{ReaderResult, TtsVoice, WebDavConfig, WebDavEntry};
+use reader_model::{ReaderResult, SyncConfig, TtsVoice};
 use s3::S3Client;
 
 #[derive(Debug, Clone)]
@@ -41,25 +38,19 @@ pub enum ConditionalGet {
     NotFound,
 }
 
-pub enum RemoteClient {
-    WebDav(WebDavClient),
-    S3(S3Client),
+pub struct RemoteClient {
+    inner: S3Client,
 }
 
 impl RemoteClient {
-    pub fn new(cfg: &WebDavConfig) -> ReaderResult<Self> {
-        if cfg.backend.trim().eq_ignore_ascii_case("s3") {
-            Ok(Self::S3(S3Client::new(cfg)?))
-        } else {
-            Ok(Self::WebDav(WebDavClient::new(cfg)?))
-        }
+    pub fn new(cfg: &SyncConfig) -> ReaderResult<Self> {
+        Ok(Self {
+            inner: S3Client::new(cfg)?,
+        })
     }
 
     pub fn test_connection(&self, root_path: &str) -> ReaderResult<()> {
-        match self {
-            Self::WebDav(c) => c.test_connection(root_path),
-            Self::S3(c) => c.test_connection(root_path),
-        }
+        self.inner.test_connection(root_path)
     }
 
     pub fn get_if_none_match(
@@ -67,34 +58,22 @@ impl RemoteClient {
         path: &str,
         etag: Option<&str>,
     ) -> ReaderResult<ConditionalGet> {
-        match self {
-            Self::WebDav(c) => c.get_if_none_match(path, etag),
-            Self::S3(c) => c.get_if_none_match(path, etag),
-        }
+        self.inner.get_if_none_match(path, etag)
     }
 
     pub fn get_opt(&self, path: &str) -> ReaderResult<Option<Vec<u8>>> {
-        match self {
-            Self::WebDav(c) => c.get_opt(path),
-            Self::S3(c) => c.get_opt(path),
-        }
+        self.inner.get_opt(path)
     }
 
     pub fn get(&self, path: &str) -> ReaderResult<Vec<u8>> {
-        match self {
-            Self::WebDav(c) => c.get(path),
-            Self::S3(c) => c.get(path),
-        }
+        self.inner.get(path)
     }
 
     pub fn get_with_progress<F>(&self, path: &str, on_progress: F) -> ReaderResult<Vec<u8>>
     where
         F: FnMut(u64, Option<u64>),
     {
-        match self {
-            Self::WebDav(c) => c.get_with_progress(path, on_progress),
-            Self::S3(c) => c.get_with_progress(path, on_progress),
-        }
+        self.inner.get_with_progress(path, on_progress)
     }
 
     pub fn get_with_progress_cancellable<F>(
@@ -106,10 +85,8 @@ impl RemoteClient {
     where
         F: FnMut(u64, Option<u64>),
     {
-        match self {
-            Self::WebDav(c) => c.get_with_progress_cancellable(path, cancel, on_progress),
-            Self::S3(c) => c.get_with_progress_cancellable(path, cancel, on_progress),
-        }
+        self.inner
+            .get_with_progress_cancellable(path, cancel, on_progress)
     }
 
     pub fn get_to_writer_with_progress_cancellable<W: std::io::Write, F>(
@@ -122,14 +99,8 @@ impl RemoteClient {
     where
         F: FnMut(u64, Option<u64>),
     {
-        match self {
-            Self::WebDav(c) => {
-                c.get_to_writer_with_progress_cancellable(path, writer, cancel, on_progress)
-            }
-            Self::S3(c) => {
-                c.get_to_writer_with_progress_cancellable(path, writer, cancel, on_progress)
-            }
-        }
+        self.inner
+            .get_to_writer_with_progress_cancellable(path, writer, cancel, on_progress)
     }
 
     pub(crate) fn get_range_to_part_file<F>(
@@ -151,17 +122,13 @@ impl RemoteClient {
         }
 
         let mut existing_len = std::fs::metadata(part_dest).map(|m| m.len()).unwrap_or(0);
-        let mut resp = match self {
-            Self::WebDav(c) => c.get_range_response_streaming(path, existing_len)?,
-            Self::S3(c) => c.get_range_response_streaming(path, existing_len)?,
-        };
+        let mut resp = self
+            .inner
+            .get_range_response_streaming(path, existing_len)?;
         if existing_len > 0 && resp.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
             let _ = std::fs::remove_file(part_dest);
             existing_len = 0;
-            resp = match self {
-                Self::WebDav(c) => c.get_range_response_streaming(path, 0)?,
-                Self::S3(c) => c.get_range_response_streaming(path, 0)?,
-            };
+            resp = self.inner.get_range_response_streaming(path, 0)?;
         }
         let status = resp.status();
         if status == reqwest::StatusCode::NOT_FOUND {
@@ -212,65 +179,34 @@ impl RemoteClient {
     }
 
     pub fn put_with_etag(&self, path: &str, body: Vec<u8>) -> ReaderResult<Option<String>> {
-        match self {
-            Self::WebDav(c) => c.put_with_etag(path, body),
-            Self::S3(c) => c.put_with_etag(path, body),
-        }
+        self.inner.put_with_etag(path, body)
     }
 
     pub fn put_file(&self, path: &str, file_path: &std::path::Path) -> ReaderResult<()> {
-        match self {
-            Self::WebDav(c) => c.put_file(path, file_path),
-            Self::S3(c) => c.put_file(path, file_path),
-        }
+        self.inner.put_file(path, file_path)
     }
 
     pub fn put(&self, path: &str, body: Vec<u8>) -> ReaderResult<()> {
-        match self {
-            Self::WebDav(c) => c.put(path, body),
-            Self::S3(c) => c.put(path, body),
-        }
+        self.inner.put(path, body)
     }
 
     pub fn delete(&self, path: &str) -> ReaderResult<()> {
-        match self {
-            Self::WebDav(c) => c.delete(path),
-            Self::S3(c) => c.delete(path),
-        }
+        self.inner.delete(path)
     }
 
-    pub fn delete_dir_best_effort(&self, dir_path: &str) {
-        if let Self::WebDav(c) = self {
-            c.delete_dir_best_effort(dir_path);
-        }
-    }
-
-    pub fn mkcol_all(&self, path: &str) -> ReaderResult<()> {
-        match self {
-            Self::WebDav(c) => c.mkcol_all(path),
-            Self::S3(_) => Ok(()),
-        }
-    }
-
-    pub fn list(&self, path: &str) -> ReaderResult<Vec<WebDavEntry>> {
-        match self {
-            Self::WebDav(c) => c.list(path),
-            Self::S3(c) => c.list(path),
-        }
+    pub fn list(&self, path: &str) -> ReaderResult<Vec<reader_model::RemoteEntry>> {
+        self.inner.list(path)
     }
 
     pub fn list_book_state_etags(
         &self,
         books_dir_path: &str,
     ) -> ReaderResult<Option<std::collections::HashMap<String, Option<String>>>> {
-        match self {
-            Self::WebDav(c) => c.list_book_state_etags(books_dir_path),
-            Self::S3(c) => c.list_book_state_etags(books_dir_path),
-        }
+        self.inner.list_book_state_etags(books_dir_path)
     }
 }
 
-pub const WEBDAV_ROOT_FOLDER: &str = "Reader";
+pub const SYNC_ROOT_FOLDER: &str = "Reader";
 
 pub fn normalize_root_path(root: &str) -> String {
     let trimmed = root.trim();
@@ -281,12 +217,12 @@ pub fn normalize_root_path(root: &str) -> String {
     format!("/{stripped}")
 }
 
-pub fn build_sync_base_path(cfg: &WebDavConfig) -> String {
+pub fn build_sync_base_path(cfg: &SyncConfig) -> String {
     let root = normalize_root_path(&cfg.root_path);
     if root == "/" {
-        format!("/{WEBDAV_ROOT_FOLDER}")
+        format!("/{SYNC_ROOT_FOLDER}")
     } else {
-        format!("{root}/{WEBDAV_ROOT_FOLDER}")
+        format!("{root}/{SYNC_ROOT_FOLDER}")
     }
 }
 
@@ -303,24 +239,13 @@ pub fn default_voice_hint() -> TtsVoice {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reader_model::ConflictPolicy;
 
     #[test]
     fn builds_independent_reader_sync_path() {
-        let cfg = WebDavConfig {
+        let cfg = SyncConfig {
             enabled: true,
-            server_url: "https://dav.example.com/dav".into(),
-            username: "u".into(),
-            password: "p".into(),
             root_path: "/books/".into(),
-            sync_progress: true,
-            sync_bookmarks: true,
-            sync_notes: true,
-            sync_shelf: true,
-            sync_books: true,
-            conflict_policy: ConflictPolicy::Silent,
-            device_id: "d1".into(),
-            ..WebDavConfig::default()
+            ..SyncConfig::default()
         };
         assert_eq!(build_sync_base_path(&cfg), "/books/Reader");
     }

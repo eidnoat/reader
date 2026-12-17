@@ -22,7 +22,7 @@ private struct SettingsMainSnapshot {
     var translationStats: TranslationCacheStatsDto? = nil
     var translationConfig: TranslationConfigDto? = nil
     var translationApiKey: String = ""
-    var webdav: WebDavConfigDto? = nil
+    var syncConfig: SyncConfigDto? = nil
     var defaultSettings: ViewSettingsState? = nil
 }
 
@@ -56,7 +56,7 @@ struct SettingsView: View {
     @State private var translationStats: TranslationCacheStatsDto?
     @State private var translationConfig: TranslationConfigDto?
     @State private var translationApiKey: String = ""
-    @State private var webdav: WebDavConfigDto?
+    @State private var syncConfig: SyncConfigDto?
     @State private var defaultSettings: ViewSettingsState?
     @State private var statusMessage: String? = nil
 
@@ -67,7 +67,7 @@ struct SettingsView: View {
         self._translationStats = State(initialValue: cached?.translationStats)
         self._translationConfig = State(initialValue: cached?.translationConfig)
         self._translationApiKey = State(initialValue: cached?.translationApiKey ?? "")
-        self._webdav = State(initialValue: cached?.webdav)
+        self._syncConfig = State(initialValue: cached?.syncConfig)
         self._defaultSettings = State(initialValue: cached?.defaultSettings)
     }
 
@@ -110,13 +110,12 @@ struct SettingsView: View {
 
             Section(L10n.string("settings_cloud_sync_title")) {
                 NavigationLink {
-                    WebDavSyncView(onLibraryChanged: onLibraryChanged)
+                    CloudSyncView(onLibraryChanged: onLibraryChanged)
                 } label: {
-                    let isS3 = webdav?.backend == "s3"
-                    let provider = L10n.string(isS3 ? "sync_provider_s3" : "sync_provider_webdav")
+                    let provider = L10n.string("sync_provider_s3")
                     let summary: String = {
-                        if let wd = webdav, wd.enabled, WebDavActions.isSyncConfigured(wd) {
-                            return L10n.format("settings_cloud_sync_enabled_fmt", provider, WebDavActions.syncTargetLabel(wd), wd.rootPath)
+                        if let cfg = syncConfig, cfg.enabled, CloudSyncActions.isSyncConfigured(cfg) {
+                            return L10n.format("settings_cloud_sync_enabled_fmt", provider, CloudSyncActions.syncTargetLabel(cfg), cfg.rootPath)
                         }
                         return L10n.string("settings_cloud_sync_off")
                     }()
@@ -230,7 +229,7 @@ struct SettingsView: View {
             let trKey = (trCfg?.enabled == true && trCfg?.lastTestOk == true)
                 ? KeychainCredentialStore.shared.loadTranslationSecrets().apiKey
                 : ""
-            let wd = try? await WebDavActions.loadConfig()
+            let syncConfig = try? await CloudSyncActions.loadConfig()
             let ds: ViewSettingsState? = (try? engine.getViewSettingsJson(isTablet: isTablet, bookId: nil))
                 .map { ViewSettingsState.fromJson($0) }
             return SettingsMainSnapshot(
@@ -238,7 +237,7 @@ struct SettingsView: View {
                 translationStats: tStats,
                 translationConfig: trCfg,
                 translationApiKey: trKey,
-                webdav: wd,
+                syncConfig: syncConfig,
                 defaultSettings: ds
             )
         }.value
@@ -248,7 +247,7 @@ struct SettingsView: View {
         translationStats = loaded.translationStats
         translationConfig = loaded.translationConfig
         translationApiKey = loaded.translationApiKey
-        webdav = loaded.webdav
+        syncConfig = loaded.syncConfig
         defaultSettings = loaded.defaultSettings
     }
 }

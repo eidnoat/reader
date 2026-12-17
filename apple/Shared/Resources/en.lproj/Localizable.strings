@@ -76,7 +76,6 @@
 "library_load_failed_fmt" = "Failed to load library: %1$@";
 "library_sync_not_configured" = "Please configure and enable Cloud Sync in Settings first";
 "library_sync_done_fmt" = "Sync complete: %1$ld added, progress ↑%2$ld ↓%3$ld";
-"library_sync_conflicts_fmt" = ", %1$ld conflict(s) pending resolution in Cloud Sync";
 "library_sync_failures_fmt" = ", %1$ld failed";
 "library_sync_failed_fmt" = "Sync failed: %1$@";
 "library_unreadable_file" = "Unable to read selected file";
@@ -306,7 +305,7 @@
 "settings_cloud_sync_title" = "Cloud Sync";
 "settings_cloud_sync_enabled_fmt" = "Enabled · %1$@ · %2$@ (%3$@)";
 "settings_cloud_sync_saved_fmt" = "Saved (disabled) · %1$@ · %2$@";
-"settings_cloud_sync_unconfigured" = "Not configured (WebDAV supported)";
+"settings_cloud_sync_unconfigured" = "Not configured (S3 supported)";
 "settings_cloud_sync_btn" = "Manage Cloud Sync";
 "settings_cache_title" = "Cache";
 "settings_cache_stats_fmt" = "Using %1$@ (%2$ld cached items)";
@@ -314,9 +313,7 @@
 "settings_cache_clear" = "Clear Cache";
 "settings_cache_cleared_fmt" = "Cleared %1$ld cached item(s)";
 
-"sync_provider_webdav" = "WebDAV";
 "sync_provider_s3" = "Object Storage (S3)";
-"sync_backend_title" = "Sync Backend";
 "sync_active_backend_fmt" = "Active: %1$@";
 "sync_inactive_backend_fmt" = "Disabled (%1$@)";
 "sync_status_off" = "Off";
@@ -328,10 +325,6 @@
 "sync_saved_sync_failed_fmt" = "Saved, but sync failed: %1$@";
 "settings_cloud_sync_off" = "Cloud sync is off";
 "sync_enable_cloud" = "Enable Cloud Sync";
-"sync_enable_webdav" = "Enable Cloud Sync (WebDAV)";
-"sync_server_url_label" = "Server URL (https://host/dav)";
-"sync_username_label" = "Username";
-"sync_password_label" = "Password (Keychain encrypted)";
 "sync_s3_endpoint_label" = "Endpoint URL";
 "sync_s3_region_label" = "Region (auto for R2)";
 "sync_s3_bucket_label" = "Bucket";

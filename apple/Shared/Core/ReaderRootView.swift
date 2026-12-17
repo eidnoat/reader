@@ -131,14 +131,14 @@ struct ReaderRootView: View {
               !MacWindowStateTracker.shared.isSettingsWindowOpen
         else { return }
         let libVm = libraryVM
-        WebDavActions.triggerForegroundSyncIfNeeded {
+        CloudSyncActions.triggerForegroundSyncIfNeeded {
             guard !MacWindowStateTracker.shared.hasOpenReaderWindows else { return }
             libVm.refreshLibrary(applyRemoteShelfState: true, animated: true)
         }
         #else
         guard openedBook == nil, !isDismissingReader, navPath.isEmpty else { return }
         let libVm = libraryVM
-        WebDavActions.triggerForegroundSyncIfNeeded {
+        CloudSyncActions.triggerForegroundSyncIfNeeded {
             guard openedBook == nil, !isDismissingReader else { return }
             libVm.refreshLibrary(applyRemoteShelfState: true, animated: true)
         }

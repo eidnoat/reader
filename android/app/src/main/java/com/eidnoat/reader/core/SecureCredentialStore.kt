@@ -12,7 +12,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** Stores cloud sync secrets (WebDAV password + S3 secret key) as one JSON blob encrypted with an Android Keystore AES-GCM key. */
+/** Stores cloud sync secrets (S3 secret key) as one JSON blob encrypted with an Android Keystore AES-GCM key. */
 class SecureCredentialStore(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -34,19 +34,19 @@ class SecureCredentialStore(context: Context) {
         return gen.generateKey()
     }
 
-    data class Credentials(val password: String, val s3SecretKey: String)
+    data class Credentials(val s3SecretKey: String)
 
     private fun loadUnifiedJson(): JSONObject? {
         val json = loadSecret(PREF_CREDENTIALS)
         if (json.isEmpty()) return null
-        return runCatching { JSONObject(json) }.getOrNull()
+        return runCatching { JSONObject(json).apply { remove("webdavPassword") } }.getOrNull()
     }
 
     private fun saveUnifiedJson(obj: JSONObject) {
-        val pwd = obj.optString("webdavPassword")
+        obj.remove("webdavPassword")
         val s3 = obj.optString("s3SecretKey")
         val tr = obj.optJSONObject("translationSecrets")
-        if (pwd.isEmpty() && s3.isEmpty() && tr == null) {
+        if (s3.isEmpty() && tr == null) {
             prefs.edit().remove(PREF_CREDENTIALS).apply()
             return
         }
@@ -55,14 +55,14 @@ class SecureCredentialStore(context: Context) {
 
     fun loadCredentials(): Credentials {
         loadUnifiedJson()?.let { o ->
-            return Credentials(o.optString("webdavPassword"), o.optString("s3SecretKey"))
+            return Credentials(o.optString("s3SecretKey"))
         }
-        return Credentials("", "")
+        return Credentials("")
     }
 
-    fun saveCredentials(password: String, s3SecretKey: String) {
+    fun saveCredentials(s3SecretKey: String) {
         val obj = loadUnifiedJson() ?: JSONObject()
-        obj.put("webdavPassword", password)
+        obj.remove("webdavPassword")
         obj.put("s3SecretKey", s3SecretKey)
         saveUnifiedJson(obj)
     }

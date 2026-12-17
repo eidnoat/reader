@@ -76,7 +76,6 @@
 "library_load_failed_fmt" = "加载书架失败: %1$@";
 "library_sync_not_configured" = "请先在「设置 -> 云同步」中配置并启用同步";
 "library_sync_done_fmt" = "同步完成: 新增 %1$ld, 进度 ↑%2$ld ↓%3$ld";
-"library_sync_conflicts_fmt" = "，存在 %1$ld 个冲突请在云同步页确认";
 "library_sync_failures_fmt" = "，失败 %1$ld";
 "library_sync_failed_fmt" = "同步失败: %1$@";
 "library_unreadable_file" = "无法读取所选文件";
@@ -306,7 +305,7 @@
 "settings_cloud_sync_title" = "云同步";
 "settings_cloud_sync_enabled_fmt" = "已启用 · %1$@ · %2$@ (%3$@)";
 "settings_cloud_sync_saved_fmt" = "已保存（未启用） · %1$@ · %2$@";
-"settings_cloud_sync_unconfigured" = "尚未配置云同步（当前支持 WebDAV）";
+"settings_cloud_sync_unconfigured" = "尚未配置云同步（当前支持 S3）";
 "settings_cloud_sync_btn" = "管理云同步";
 "settings_cache_title" = "缓存";
 "settings_cache_stats_fmt" = "已使用 %1$@（共 %2$ld 项缓存）";
@@ -314,9 +313,7 @@
 "settings_cache_clear" = "清理缓存";
 "settings_cache_cleared_fmt" = "已清理 %1$ld 项缓存";
 
-"sync_provider_webdav" = "WebDAV";
 "sync_provider_s3" = "对象存储 (S3)";
-"sync_backend_title" = "云同步后端";
 "sync_active_backend_fmt" = "当前生效：%1$@";
 "sync_inactive_backend_fmt" = "已关闭（%1$@）";
 "sync_status_off" = "已关闭";
@@ -328,10 +325,6 @@
 "sync_saved_sync_failed_fmt" = "已保存，但同步失败：%1$@";
 "settings_cloud_sync_off" = "云同步未开启";
 "sync_enable_cloud" = "启用云同步";
-"sync_enable_webdav" = "启用 WebDAV 云同步";
-"sync_server_url_label" = "服务器地址 (https://host/dav)";
-"sync_username_label" = "用户名";
-"sync_password_label" = "密码 (Keychain 加密保存)";
 "sync_s3_endpoint_label" = "Endpoint 地址";
 "sync_s3_region_label" = "Region（R2 填 auto）";
 "sync_s3_bucket_label" = "Bucket 名称";

@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use quick_xml::events::Event;
 use quick_xml::Reader;
-use reader_model::{ReaderError, ReaderResult, WebDavConfig, WebDavEntry};
+use reader_model::{ReaderError, ReaderResult, RemoteEntry, SyncConfig};
 use reqwest::blocking::Client;
 use reqwest::{Method, StatusCode};
 use sha2::{Digest, Sha256};
@@ -38,7 +38,7 @@ fn net(e: impl std::fmt::Display) -> ReaderError {
 }
 
 impl S3Client {
-    pub fn new(cfg: &WebDavConfig) -> ReaderResult<Self> {
+    pub fn new(cfg: &SyncConfig) -> ReaderResult<Self> {
         let raw = cfg.s3_endpoint.trim().trim_end_matches('/').to_string();
         if raw.is_empty() {
             return Err(ReaderError::Network("S3 endpoint is empty".to_string()));
@@ -555,7 +555,7 @@ impl S3Client {
         Self::check(resp.status(), &format!("S3 DELETE {key}"))
     }
 
-    pub fn list(&self, path: &str) -> ReaderResult<Vec<WebDavEntry>> {
+    pub fn list(&self, path: &str) -> ReaderResult<Vec<RemoteEntry>> {
         const MAX_LIST_PAGES: usize = 200;
         let prefix = normalize_key_prefix(path);
         let mut all_entries = Vec::new();
@@ -734,7 +734,7 @@ fn format_amz_datetime(unix_secs: u64) -> (String, String) {
 }
 
 #[cfg(test)]
-fn parse_list_objects_v2(xml: &str, prefix: &str) -> ReaderResult<Vec<WebDavEntry>> {
+fn parse_list_objects_v2(xml: &str, prefix: &str) -> ReaderResult<Vec<RemoteEntry>> {
     let (mut out, _) = parse_list_objects_v2_page(xml, prefix)?;
     out.sort_by(|a, b| {
         b.is_directory
@@ -747,7 +747,7 @@ fn parse_list_objects_v2(xml: &str, prefix: &str) -> ReaderResult<Vec<WebDavEntr
 fn parse_list_objects_v2_page(
     xml: &str,
     prefix: &str,
-) -> ReaderResult<(Vec<WebDavEntry>, Option<String>)> {
+) -> ReaderResult<(Vec<RemoteEntry>, Option<String>)> {
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(true);
     let mut out = Vec::new();
@@ -808,7 +808,7 @@ fn parse_list_objects_v2_page(
                     let trimmed = key.trim_end_matches('/');
                     if !trimmed.is_empty() && key != prefix {
                         let name = trimmed.rsplit('/').next().unwrap_or(trimmed).to_string();
-                        out.push(WebDavEntry {
+                        out.push(RemoteEntry {
                             name,
                             path: format!("/{trimmed}"),
                             is_directory: false,
@@ -821,7 +821,7 @@ fn parse_list_objects_v2_page(
                     let trimmed = key.trim_end_matches('/');
                     if !trimmed.is_empty() && key != prefix {
                         let name = trimmed.rsplit('/').next().unwrap_or(trimmed).to_string();
-                        out.push(WebDavEntry {
+                        out.push(RemoteEntry {
                             name,
                             path: format!("/{trimmed}"),
                             is_directory: true,
@@ -1055,30 +1055,29 @@ mod tests {
 
     #[test]
     fn host_header_omits_default_ports_and_preserves_custom_ports() {
-        let base_cfg = WebDavConfig {
-            backend: "s3".into(),
+        let base_cfg = SyncConfig {
             s3_bucket: "my-bucket".into(),
             s3_access_key: "ak".into(),
             s3_secret_key: "sk".into(),
             s3_path_style: true,
-            ..WebDavConfig::default()
+            ..SyncConfig::default()
         };
 
-        let https_default = S3Client::new(&WebDavConfig {
+        let https_default = S3Client::new(&SyncConfig {
             s3_endpoint: "https://s3.example.com:443".into(),
             ..base_cfg.clone()
         })
         .unwrap();
         assert_eq!(https_default.host_header(), "s3.example.com");
 
-        let http_default = S3Client::new(&WebDavConfig {
+        let http_default = S3Client::new(&SyncConfig {
             s3_endpoint: "http://s3.example.com:80".into(),
             ..base_cfg.clone()
         })
         .unwrap();
         assert_eq!(http_default.host_header(), "s3.example.com");
 
-        let custom_port = S3Client::new(&WebDavConfig {
+        let custom_port = S3Client::new(&SyncConfig {
             s3_endpoint: "https://s3.example.com:9000".into(),
             s3_path_style: false,
             ..base_cfg

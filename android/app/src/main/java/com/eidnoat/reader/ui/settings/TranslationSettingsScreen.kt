@@ -74,7 +74,7 @@ import com.eidnoat.reader.core.ReaderCoreHolder
 import com.eidnoat.reader.core.SecureCredentialStore
 import com.eidnoat.reader.ui.adaptive.DeviceLayoutClass
 import com.eidnoat.reader.ui.adaptive.isTabletLike
-import com.eidnoat.reader.ui.webdav.WebDavActions
+import com.eidnoat.reader.ui.cloudsync.CloudSyncActions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -126,7 +126,7 @@ fun TranslationSettingsScreen(
             } else {
                 SecureCredentialStore.TranslationSecretsData()
             }
-            val cloud = WebDavActions.isCloudSyncEnabled(ctx)
+            val cloud = CloudSyncActions.isCloudSyncEnabled(ctx)
             Triple(c, s, cloud)
         }
         savedConfig = cfg
@@ -234,7 +234,7 @@ fun TranslationSettingsScreen(
                     SecureCredentialStore(ctx).saveTranslationSecrets(secData)
                     ReaderCoreHolder.engine().translationSaveConfig(dto)
                     if (cloudSyncEnabled) {
-                        val wd = WebDavActions.loadConfig(ctx)
+                        val wd = CloudSyncActions.loadConfig(ctx)
                         runCatching {
                             ReaderCoreHolder.engine().translationSyncConfig(wd, secDto, null, null)
                         }
@@ -284,7 +284,7 @@ fun TranslationSettingsScreen(
                                             )
                                             ReaderCoreHolder.engine().translationSaveConfig(updated)
                                             if (cloudSyncEnabled) {
-                                                val wd = WebDavActions.loadConfig(ctx)
+                                                val wd = CloudSyncActions.loadConfig(ctx)
                                                 val secDto = TranslationSecretsDto(
                                                     apiKey = savedSecrets.apiKey,
                                                     extraHeaders = savedSecrets.extraHeaders.map {

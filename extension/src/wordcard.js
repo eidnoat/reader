@@ -21,11 +21,17 @@ const CARD_CSS = `
   border-radius: 12px;
   background: #fff;
   color: #1a1a1a;
+  --muted: #656d76;
   font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   box-shadow: 0 8px 32px rgba(0, 0, 0, .18), 0 1px 4px rgba(0, 0, 0, .12);
 }
 @media (prefers-color-scheme: dark) {
-  .panel { background: #1f1f22; color: #ececf1; box-shadow: 0 8px 32px rgba(0,0,0,.6); }
+  .panel {
+    background: #1f1f22;
+    color: #ececf1;
+    --muted: #8b949e;
+    box-shadow: 0 8px 32px rgba(0,0,0,.6);
+  }
 }
 /* Header: lemma + speak/collect on line one, phonetic on line two, and the
    whole-word actions pinned to the right. Matches the native card. */
@@ -66,7 +72,7 @@ const CARD_CSS = `
   align-items: center;
   gap: 4px;
   margin-top: 3px;
-  color: #6b7280;
+  color: var(--muted);
 }
 .phonetic-row .wave {
   font-size: 11px;
@@ -115,20 +121,20 @@ button:disabled { opacity: .45; cursor: default; }
 section { margin-top: 12px; }
 h4 {
   margin: 0 0 6px; font-size: 11px; font-weight: 600; letter-spacing: .06em;
-  text-transform: uppercase; color: #6b7280;
+  text-transform: uppercase; color: var(--muted);
 }
 .sense { margin: 0 0 4px; }
-.pos { font-style: italic; color: #6b7280; margin-right: 5px; }
-.example { margin: 4px 0; color: #4b5563; }
+.pos { font-style: italic; color: var(--muted); margin-right: 5px; }
+.example { margin: 4px 0; }
 .example .en { display: block; }
-.example .zh { display: block; font-size: 13px; color: #6b7280; }
+.example .zh { display: block; font-size: 13px; color: var(--muted); }
 /* Sources are separated by spacing alone: a rule between every entry made a
    short list look like a table. */
 .source { padding: 6px 0; }
 /* Baseline alignment so the bold domain and the plain title share a line; the
    trailing icon stays vertically centred against the row. */
 .citation {
-  font-size: 12px; color: #6b7280; display: flex; align-items: baseline;
+  font-size: 12px; color: var(--muted); display: flex; align-items: baseline;
   gap: 6px; line-height: 1.5; min-width: 0;
 }
 .citation .domain { font-weight: 600; color: inherit; flex: 0 0 auto; }
@@ -167,7 +173,7 @@ h4 {
 }
 .sentence { margin-top: 4px; padding-left: 9px; border-left: 2px solid rgba(128,128,128,.3); }
 .sentence b { font-weight: 700; }
-.empty { color: #6b7280; font-size: 13px; }
+.empty { color: var(--muted); font-size: 13px; }
 .notice { margin-top: 8px; font-size: 12px; color: #b45309; }
 `;
 
@@ -318,18 +324,53 @@ function activateMarquees(root) {
 }
 
 function positionPanel(rect) {
-  if (!hostElement) return;
+  if (!hostElement || !panel) return;
   const margin = 8;
   // Match the responsive width above; a hardcoded value here would place the
   // clamped panel off-screen.
-  const width = Math.min(380, window.innerWidth - 24);
   const viewportWidth = window.innerWidth;
+  const viewportHeight = window.innerHeight;
+  const width = Math.min(380, window.innerWidth - 24);
+
+  // Measure the rendered card without a leftover inline cap, then choose the
+  // side of the selected word that actually has room. Previously the card was
+  // always anchored below the word, so near the bottom of the page it ran past
+  // the viewport and could grow the document.
+  panel.style.maxHeight = "";
+  const maxPreferredHeight = Math.max(160, Math.floor(viewportHeight * 0.7));
+  const panelHeight = Math.min(
+    Math.max(panel.scrollHeight || 0, panel.offsetHeight || 0),
+    maxPreferredHeight,
+  );
+  const spaceBelow = viewportHeight - rect.bottom - margin;
+  const spaceAbove = rect.top - margin;
+  let height = panelHeight;
+  let top;
+  if (panelHeight <= spaceBelow) {
+    top = rect.bottom + margin;
+  } else if (panelHeight <= spaceAbove) {
+    top = rect.top - margin - panelHeight;
+  } else {
+    const placeBelow = spaceBelow >= spaceAbove;
+    const available = Math.max(0, Math.floor(placeBelow ? spaceBelow : spaceAbove));
+    height = Math.min(panelHeight, Math.max(120, available));
+    top = placeBelow ? rect.bottom + margin : rect.top - margin - height;
+  }
+
+  height = Math.min(height, Math.max(0, viewportHeight - margin * 2));
+  top = Math.min(
+    Math.max(margin, top),
+    Math.max(margin, viewportHeight - margin - height),
+  );
+  if (height < panelHeight) {
+    panel.style.maxHeight = `${Math.floor(height)}px`;
+  }
+
   let left = rect.left;
   if (left + width > viewportWidth - margin) left = viewportWidth - width - margin;
   if (left < margin) left = margin;
-  const top = window.scrollY + rect.bottom + margin;
   hostElement.style.left = `${window.scrollX + left}px`;
-  hostElement.style.top = `${top}px`;
+  hostElement.style.top = `${window.scrollY + top}px`;
 }
 
 /**

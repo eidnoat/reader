@@ -76,6 +76,17 @@ test("the panel never exceeds the viewport", () => {
   assert.match(source, /const width = Math\.min\(380, window\.innerWidth - 24\)/);
 });
 
+test("the card flips above the word instead of running past the viewport", () => {
+  const start = source.indexOf("function positionPanel(rect)");
+  const end = source.indexOf("\nfunction showCard(", start);
+  const body = source.slice(start, end);
+  assert.match(body, /window\.innerHeight/, "uses the viewport height");
+  assert.match(body, /spaceBelow/, "measures room below the word");
+  assert.match(body, /spaceAbove/, "measures room above the word");
+  assert.match(body, /rect\.top - margin -/, "can place the panel above the word");
+  assert.match(body, /panel\.style\.maxHeight/, "caps the panel when neither side fits");
+});
+
 test("the marquee pass survives the card being dismissed first", () => {
   assert.match(source, /if \(!root \|\| !root\.isConnected\) return;/);
   assert.match(source, /const card = panel;[\s\S]{0,80}requestAnimationFrame\(\(\) => activateMarquees\(card\)\)/);

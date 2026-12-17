@@ -3,15 +3,14 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
-use reader_model::{Book, BookFormat, BookProgress, ConflictPolicy, ReadingStatus, WebDavConfig};
+use reader_model::{Book, BookFormat, BookProgress, ReadingStatus, SyncConfig};
 use reader_storage::Storage;
 
 #[derive(Default)]
-struct Dav {
+struct Store {
     files: BTreeMap<String, Vec<u8>>,
     etags: BTreeMap<String, String>,
     next_etag: u64,
-    dirs: BTreeSet<String>,
 }
 
 fn pct_decode(s: &str) -> String {
@@ -22,41 +21,12 @@ fn pct_decode(s: &str) -> String {
 
 type RequestLog = Arc<Mutex<Vec<(String, String, u16)>>>;
 
-#[derive(Clone, Copy)]
-enum DepthInfinityMode {
-    Full,
-    Forbidden403,
-    ClampedDepth1,
-}
-
-#[derive(Clone)]
-enum MockMode {
-    WebDav {
-        emit_put_etag: bool,
-        depth_infinity: DepthInfinityMode,
-    },
-    S3PathStyle {
-        bucket: String,
-        max_list_keys: usize,
-    },
-}
-
 fn start_server() -> String {
     start_server_with_log(true).0
 }
 
 fn start_server_with_log(emit_put_etag: bool) -> (String, RequestLog) {
-    start_mock_server(MockMode::WebDav {
-        emit_put_etag,
-        depth_infinity: DepthInfinityMode::Full,
-    })
-}
-
-fn start_server_with_depth_mode(depth_infinity: DepthInfinityMode) -> (String, RequestLog) {
-    start_mock_server(MockMode::WebDav {
-        emit_put_etag: true,
-        depth_infinity,
-    })
+    start_s3_mock_server("reader", 1000, emit_put_etag)
 }
 
 fn start_s3_server(bucket: &str) -> (String, RequestLog) {
@@ -64,10 +34,7 @@ fn start_s3_server(bucket: &str) -> (String, RequestLog) {
 }
 
 fn start_s3_server_with_max_keys(bucket: &str, max_list_keys: usize) -> (String, RequestLog) {
-    start_mock_server(MockMode::S3PathStyle {
-        bucket: bucket.to_string(),
-        max_list_keys,
-    })
+    start_s3_mock_server(bucket, max_list_keys, true)
 }
 
 fn xml_escape(s: &str) -> String {
@@ -86,19 +53,23 @@ fn parse_query_params(query: &str) -> BTreeMap<String, String> {
     map
 }
 
-fn start_mock_server(mode: MockMode) -> (String, RequestLog) {
+fn start_s3_mock_server(
+    bucket: &str,
+    max_list_keys: usize,
+    emit_put_etag: bool,
+) -> (String, RequestLog) {
+    let bucket = bucket.to_string();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let dav = Arc::new(Mutex::new(Dav::default()));
+    let store = Arc::new(Mutex::new(Store::default()));
     let log: RequestLog = Arc::new(Mutex::new(Vec::new()));
     let log_srv = Arc::clone(&log);
-    let mode_srv = mode.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { continue };
-            let dav = dav.clone();
+            let store = store.clone();
             let log = Arc::clone(&log_srv);
-            let mode = mode_srv.clone();
+            let bucket = bucket.clone();
             std::thread::spawn(move || {
                 let mut buf = Vec::new();
                 let mut tmp = [0u8; 8192];
@@ -138,21 +109,12 @@ fn start_mock_server(mode: MockMode) -> (String, RequestLog) {
                 let body = buf[header_end..(header_end + len).min(buf.len())].to_vec();
                 let (raw_uri, query) = raw_path.split_once('?').unwrap_or((raw_path.as_str(), ""));
                 let decoded = pct_decode(raw_uri);
-                let path = match &mode {
-                    MockMode::WebDav { .. } => decoded
-                        .strip_prefix("/dav")
-                        .unwrap_or(&decoded)
-                        .trim_end_matches('/')
-                        .to_string(),
-                    MockMode::S3PathStyle { bucket, .. } => {
-                        let bucket_prefix = format!("/{bucket}");
-                        decoded
-                            .strip_prefix(&bucket_prefix)
-                            .unwrap_or(&decoded)
-                            .trim_end_matches('/')
-                            .to_string()
-                    }
-                };
+                let bucket_prefix = format!("/{bucket}");
+                let path = decoded
+                    .strip_prefix(&bucket_prefix)
+                    .unwrap_or(&decoded)
+                    .trim_end_matches('/')
+                    .to_string();
                 let if_none_match: Option<String> = head.lines().find_map(|l| {
                     l.to_lowercase().strip_prefix("if-none-match:").map(|_| {
                         l.split_once(':')
@@ -160,73 +122,28 @@ fn start_mock_server(mode: MockMode) -> (String, RequestLog) {
                             .unwrap_or_default()
                     })
                 });
-                let depth = head
-                    .lines()
-                    .find_map(|l| {
-                        l.to_lowercase().strip_prefix("depth:").map(|_| {
-                            l.split_once(':')
-                                .map(|(_, v)| v.trim().to_ascii_lowercase())
-                                .unwrap_or_default()
-                        })
-                    })
-                    .unwrap_or_else(|| "1".to_string());
-                let mut d = dav.lock().unwrap();
+                let mut d = store.lock().unwrap();
                 let mut resp_etag: Option<String> = None;
-                let (status_code, status, resp): (u16, &str, Vec<u8>) = match (
-                    &mode,
-                    method.as_str(),
-                ) {
-                    (MockMode::WebDav { .. }, "MKCOL") => {
-                        if d.dirs.contains(&path) {
-                            (405, "405 Method Not Allowed", vec![])
-                        } else {
-                            let parent = path.rsplit_once('/').map(|(p, _)| p).unwrap_or("");
-                            if !parent.is_empty() && !d.dirs.contains(parent) {
-                                (409, "409 Conflict", vec![])
-                            } else {
-                                d.dirs.insert(path.clone());
-                                (201, "201 Created", vec![])
-                            }
-                        }
-                    }
-                    (MockMode::WebDav { emit_put_etag, .. }, "PUT") => {
-                        let parent = path.rsplit_once('/').map(|(p, _)| p).unwrap_or("");
-                        if !parent.is_empty() && !d.dirs.contains(parent) {
-                            (409, "409 Conflict", vec![])
-                        } else {
-                            d.next_etag += 1;
-                            let tag = format!("\"{}\"", d.next_etag);
-                            d.etags.insert(path.clone(), tag.clone());
-                            d.files.insert(path.clone(), body);
-                            if *emit_put_etag {
-                                resp_etag = Some(tag);
-                            }
-                            (201, "201 Created", vec![])
-                        }
-                    }
-                    (MockMode::S3PathStyle { .. }, "PUT") => {
+                let (status_code, status, resp): (u16, &str, Vec<u8>) = match method.as_str() {
+                    "PUT" => {
                         d.next_etag += 1;
                         let tag = format!("\"{}\"", d.next_etag);
                         d.etags.insert(path.clone(), tag.clone());
                         d.files.insert(path.clone(), body);
-                        resp_etag = Some(tag);
+                        if emit_put_etag {
+                            resp_etag = Some(tag);
+                        }
                         (200, "200 OK", vec![])
                     }
-                    (
-                        MockMode::S3PathStyle {
-                            bucket,
-                            max_list_keys,
-                        },
-                        "GET",
-                    ) if path.is_empty() && query.contains("list-type=2") => {
+                    "GET" if path.is_empty() && query.contains("list-type=2") => {
                         let params = parse_query_params(query);
                         let prefix = params.get("prefix").cloned().unwrap_or_default();
                         let delimiter = params.get("delimiter").cloned();
                         let limit = params
                             .get("max-keys")
                             .and_then(|v| v.parse::<usize>().ok())
-                            .unwrap_or(*max_list_keys)
-                            .min(*max_list_keys)
+                            .unwrap_or(max_list_keys)
+                            .min(max_list_keys)
                             .max(1);
                         let offset = params
                             .get("continuation-token")
@@ -265,7 +182,7 @@ fn start_mock_server(mode: MockMode) -> (String, RequestLog) {
                         let is_truncated = end < items.len();
                         let mut xml = format!(
                             "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Name>{}</Name><Prefix>{}</Prefix><IsTruncated>{}</IsTruncated>",
-                            xml_escape(bucket),
+                            xml_escape(&bucket),
                             xml_escape(&prefix),
                             if is_truncated { "true" } else { "false" }
                         );
@@ -297,7 +214,7 @@ fn start_mock_server(mode: MockMode) -> (String, RequestLog) {
                         xml.push_str("</ListBucketResult>");
                         (200, "200 OK", xml.into_bytes())
                     }
-                    (_, "GET") => match d.files.get(&path) {
+                    "GET" => match d.files.get(&path) {
                         Some(b) => {
                             let tag = d.etags.get(&path).cloned();
                             if if_none_match.is_some() && if_none_match == tag {
@@ -309,57 +226,13 @@ fn start_mock_server(mode: MockMode) -> (String, RequestLog) {
                         }
                         None => (404, "404 Not Found", vec![]),
                     },
-                    (_, "DELETE") => {
+                    "DELETE" => {
                         d.files.remove(&path);
                         d.etags.remove(&path);
-                        d.dirs.remove(&path);
                         let prefix = format!("{path}/");
                         d.files.retain(|k, _| !k.starts_with(&prefix));
                         d.etags.retain(|k, _| !k.starts_with(&prefix));
-                        d.dirs.retain(|k| !k.starts_with(&prefix));
                         (204, "204 No Content", vec![])
-                    }
-                    (MockMode::WebDav { depth_infinity, .. }, "PROPFIND") => {
-                        let is_root = path.is_empty();
-                        if !is_root && !d.dirs.contains(&path) {
-                            (404, "404 Not Found", vec![])
-                        } else if depth == "infinity"
-                            && matches!(depth_infinity, DepthInfinityMode::Forbidden403)
-                        {
-                            (403, "403 Forbidden", vec![])
-                        } else {
-                            let prefix = format!("{path}/");
-                            let include_descendants = depth == "infinity"
-                                && matches!(depth_infinity, DepthInfinityMode::Full);
-                            let mut xml = String::from(
-                                "<?xml version=\"1.0\"?><D:multistatus xmlns:D=\"DAV:\">",
-                            );
-                            xml.push_str(&format!("<D:response><D:href>/dav{}/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>", path));
-                            for dir in d.dirs.iter().filter(|x| {
-                                x.starts_with(&prefix)
-                                    && (include_descendants || !x[prefix.len()..].contains('/'))
-                            }) {
-                                xml.push_str(&format!("<D:response><D:href>/dav{}/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>", dir));
-                            }
-                            for (f, b) in d.files.iter().filter(|(x, _)| {
-                                x.starts_with(&prefix)
-                                    && (include_descendants || !x[prefix.len()..].contains('/'))
-                            }) {
-                                let etag_xml = if include_descendants {
-                                    d.etags
-                                        .get(f)
-                                        .map(|e| {
-                                            format!("<D:getetag>{}</D:getetag>", xml_escape(e))
-                                        })
-                                        .unwrap_or_default()
-                                } else {
-                                    String::new()
-                                };
-                                xml.push_str(&format!("<D:response><D:href>/dav{}</D:href><D:propstat><D:prop><D:resourcetype/><D:getcontentlength>{}</D:getcontentlength>{etag_xml}</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>", f.replace(' ', "%20"), b.len()));
-                            }
-                            xml.push_str("</D:multistatus>");
-                            (207, "207 Multi-Status", xml.into_bytes())
-                        }
                     }
                     _ => (405, "405 Method Not Allowed", vec![]),
                 };
@@ -376,28 +249,19 @@ fn start_mock_server(mode: MockMode) -> (String, RequestLog) {
             });
         }
     });
-    let base_url = match mode {
-        MockMode::WebDav { .. } => format!("http://127.0.0.1:{port}/dav"),
-        MockMode::S3PathStyle { .. } => format!("http://127.0.0.1:{port}"),
-    };
-    (base_url, log)
+    (format!("http://127.0.0.1:{port}"), log)
 }
 
-fn cfg(url: &str, device: &str, policy: ConflictPolicy) -> WebDavConfig {
-    WebDavConfig {
+fn cfg(url: &str, _device: &str) -> SyncConfig {
+    SyncConfig {
         enabled: true,
-        server_url: url.into(),
-        username: "u".into(),
-        password: "p".into(),
+        s3_endpoint: url.into(),
+        s3_region: "auto".into(),
+        s3_bucket: "reader".into(),
+        s3_access_key: "ak".into(),
+        s3_secret_key: "sk".into(),
+        s3_path_style: true,
         root_path: "/sync".into(),
-        sync_progress: true,
-        sync_bookmarks: true,
-        sync_notes: true,
-        sync_shelf: true,
-        sync_books: true,
-        conflict_policy: policy,
-        device_id: device.into(),
-        ..WebDavConfig::default()
     }
 }
 
@@ -460,8 +324,8 @@ fn two_device_roundtrip_with_subpath() {
         .unwrap();
     a.upsert_progress(&progress("bk1", 0.3, 100, "A")).unwrap();
 
-    let ca = cfg(&url, "A", ConflictPolicy::Silent);
-    let cb = cfg(&url, "B", ConflictPolicy::Silent);
+    let ca = cfg(&url, "A");
+    let cb = cfg(&url, "B");
     reader_sync::test_connection(&ca).unwrap();
 
     let ra = reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
@@ -493,32 +357,40 @@ fn two_device_roundtrip_with_subpath() {
 }
 
 #[test]
-fn prompt_policy_reports_conflict_and_resolves() {
+fn silent_progress_conflict_prefers_newer_then_farther_progress() {
     let url = start_server();
-    let dir_a = tmp("pa");
-    let dir_b = tmp("pb");
-    let file_a = dir_a.join("book.txt");
-    std::fs::write(&file_a, b"hello").unwrap();
+    let dir_a = tmp("lww_a");
+    let dir_b = tmp("lww_b");
+    let file_a = dir_a.join("b.txt");
+    std::fs::write(&file_a, b"text").unwrap();
+
     let a = Storage::open_in_memory().unwrap();
     let b = Storage::open_in_memory().unwrap();
-    a.upsert_book(&book("bk2", file_a.to_str().unwrap()))
+    a.upsert_book(&book("bk_lww", file_a.to_str().unwrap()))
         .unwrap();
-    a.upsert_progress(&progress("bk2", 0.1, 100, "A")).unwrap();
-    let ca = cfg(&url, "A", ConflictPolicy::Prompt);
-    let cb = cfg(&url, "B", ConflictPolicy::Prompt);
+    let ca = cfg(&url, "A");
+    let cb = cfg(&url, "B");
+    a.upsert_progress(&progress("bk_lww", 0.1, 100, "A"))
+        .unwrap();
     reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
     reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
 
-    // A moves ahead and uploads; B has an older, different local position.
-    a.upsert_progress(&progress("bk2", 0.9, 300, "A")).unwrap();
+    // Newer remote timestamp wins over older local progress.
+    b.upsert_progress(&progress("bk_lww", 0.2, 150, "B"))
+        .unwrap();
+    a.upsert_progress(&progress("bk_lww", 0.9, 300, "A"))
+        .unwrap();
     reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
-    b.upsert_progress(&progress("bk2", 0.2, 150, "B")).unwrap();
-    let rb = reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
-    assert_eq!(rb.conflicts.len(), 1);
-    assert!((b.get_progress("bk2").unwrap().unwrap().fraction - 0.2).abs() < 1e-9);
+    reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
+    assert!((b.get_progress("bk_lww").unwrap().unwrap().fraction - 0.9).abs() < 1e-9);
 
-    reader_sync::resolve_conflict(&b, &cb, "bk2", true).unwrap();
-    assert!((b.get_progress("bk2").unwrap().unwrap().fraction - 0.9).abs() < 1e-9);
+    // Equal timestamps keep the farther progress (remote 0.9 >= local 0.4).
+    b.upsert_progress(&progress("bk_lww", 0.4, 300, "B"))
+        .unwrap();
+    reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
+    assert!((b.get_progress("bk_lww").unwrap().unwrap().fraction - 0.9).abs() < 1e-9);
+    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+    assert!((a.get_progress("bk_lww").unwrap().unwrap().fraction - 0.9).abs() < 1e-9);
 }
 
 #[test]
@@ -559,8 +431,8 @@ fn syncs_status_group_cover_and_note_tombstones() {
     })
     .unwrap();
 
-    let ca = cfg(&url, "A", ConflictPolicy::Silent);
-    let cb = cfg(&url, "B", ConflictPolicy::Silent);
+    let ca = cfg(&url, "A");
+    let cb = cfg(&url, "B");
     let ra = reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
     assert_eq!(ra.result.covers_synced, 1);
 
@@ -610,8 +482,8 @@ fn local_delete_keeps_cloud_and_cloud_delete_propagates_tombstone() {
     a.upsert_book(&book("bk_queued", file_queued.to_str().unwrap()))
         .unwrap();
 
-    let ca = cfg(&url, "A", ConflictPolicy::Silent);
-    let cb = cfg(&url, "B", ConflictPolicy::Silent);
+    let ca = cfg(&url, "A");
+    let cb = cfg(&url, "B");
     assert_eq!(
         reader_sync::sync_all(&a, &ca, &dir_a)
             .unwrap()
@@ -672,37 +544,28 @@ fn local_delete_keeps_cloud_and_cloud_delete_propagates_tombstone() {
 }
 
 #[test]
-fn corrupt_index_errors_and_sync_books_false_skips_remote_only() {
+fn corrupt_index_errors_loudly() {
     let url = start_server();
     let dir_a = tmp("err_a");
-    let dir_b = tmp("err_b");
     let file_a = dir_a.join("b.txt");
     std::fs::write(&file_a, b"abc").unwrap();
 
     let a = Storage::open_in_memory().unwrap();
-    let b = Storage::open_in_memory().unwrap();
     a.upsert_book(&book("bk_x", file_a.to_str().unwrap()))
         .unwrap();
 
-    let ca = cfg(&url, "A", ConflictPolicy::Silent);
+    let ca = cfg(&url, "A");
     reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
-    reader_sync::test_connection(&WebDavConfig {
+    reader_sync::test_connection(&SyncConfig {
         root_path: "/not-created-yet".into(),
         ..ca.clone()
     })
     .unwrap();
 
-    // Device B with sync_books = false does not import remote-only books.
-    let mut cb = cfg(&url, "B", ConflictPolicy::Silent);
-    cb.sync_books = false;
-    let rb = reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
-    assert_eq!(rb.result.books_added, 0);
-    assert!(b.get_book("bk_x").unwrap().is_none());
-
     // Corrupt index.json fails loudly instead of wiping remote index.
     let corrupt_path = dir_a.join("corrupt.bin");
     std::fs::write(&corrupt_path, b"{not-valid-json").unwrap();
-    let client = reader_sync::client::WebDavClient::new(&ca).unwrap();
+    let client = reader_sync::RemoteClient::new(&ca).unwrap();
     client
         .put(
             "/sync/Reader/index.json",
@@ -726,7 +589,7 @@ fn delete_local_and_cloud_then_reimport_does_not_restore_old_progress() {
     a.upsert_progress(&progress("bk_reimp", 0.72, 1000, "A"))
         .unwrap();
 
-    let ca = cfg(&url, "A", ConflictPolicy::Silent);
+    let ca = cfg(&url, "A");
     reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
 
     // Online local+cloud delete + purge, then re-import same book_id cleanly -> must stay at 0.0 even after sync.
@@ -834,8 +697,8 @@ fn syncs_bookshelf_group_without_syncing_shelf_selection() {
     })
     .unwrap();
 
-    let ca = cfg(&url, "A", ConflictPolicy::Silent);
-    let cb = cfg(&url, "B", ConflictPolicy::Silent);
+    let ca = cfg(&url, "A");
+    let cb = cfg(&url, "B");
     reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
     reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
     assert_eq!(
@@ -876,30 +739,6 @@ fn syncs_bookshelf_group_without_syncing_shelf_selection() {
     let synced_a = a.get_book("bk_shelf").unwrap().unwrap();
     assert_eq!(synced_a.group_name.as_deref(), Some("科幻"));
     assert_eq!(synced_a.description.as_deref(), Some("修订后的云同步简介"));
-
-    // sync_shelf = false leaves local group untouched.
-    let mut ca_off = ca.clone();
-    ca_off.sync_shelf = false;
-    b.update_book_metadata(
-        "bk_shelf",
-        "Hello",
-        "A",
-        Some("不应覆盖的简介"),
-        Some("历史"),
-        ReadingStatus::Unread,
-        20_000,
-    )
-    .unwrap();
-    reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
-    reader_sync::sync_all(&a, &ca_off, &dir_a).unwrap();
-    assert_eq!(
-        a.get_book("bk_shelf")
-            .unwrap()
-            .unwrap()
-            .group_name
-            .as_deref(),
-        Some("科幻")
-    );
 }
 
 #[test]
@@ -916,8 +755,8 @@ fn syncs_bookmarks_independently_and_dedupes_same_location() {
     a.upsert_book(&book("bk_bm", file_a.to_str().unwrap()))
         .unwrap();
 
-    let ca = cfg(&url, "A", ConflictPolicy::Silent);
-    let cb = cfg(&url, "B", ConflictPolicy::Silent);
+    let ca = cfg(&url, "A");
+    let cb = cfg(&url, "B");
     reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
     reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
 
@@ -935,10 +774,7 @@ fn syncs_bookmarks_independently_and_dedupes_same_location() {
     b.upsert_note(&note("bm_b1", "bk_bm", NoteType::Bookmark, "char:10", 200))
         .unwrap();
 
-    // A syncs with notes disabled: only the bookmark travels.
-    let mut ca_bm_only = ca.clone();
-    ca_bm_only.sync_notes = false;
-    reader_sync::sync_all(&a, &ca_bm_only, &dir_a).unwrap();
+    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
     reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
     reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
 
@@ -981,32 +817,15 @@ fn syncs_bookmarks_independently_and_dedupes_same_location() {
         .unwrap()
         .iter()
         .all(|n| n.note_type != NoteType::Bookmark));
-
-    // sync_bookmarks = false leaves bookmarks local.
-    let mut cb_off = cb.clone();
-    cb_off.sync_bookmarks = false;
-    b.upsert_note(&note(
-        "bm_b2",
-        "bk_bm",
-        NoteType::Bookmark,
-        "char:99",
-        60_000,
-    ))
-    .unwrap();
-    reader_sync::sync_all(&b, &cb_off, &dir_b).unwrap();
-    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
-    assert!(a
-        .list_notes("bk_bm", false)
-        .unwrap()
-        .iter()
-        .all(|n| n.note_id != "bm_b2"));
 }
 
 #[test]
-fn legacy_webdav_config_defaults_new_sync_flags_to_true() {
-    let json = r#"{"enabled":true,"serverUrl":"u","username":"x","password":"","rootPath":"/","syncProgress":true,"syncNotes":false,"syncBooks":true,"conflictPolicy":"silent","deviceId":""}"#;
-    let c: WebDavConfig = serde_json::from_str(json).unwrap();
-    assert!(c.sync_bookmarks && c.sync_shelf && !c.sync_notes);
+fn legacy_sync_config_ignores_removed_fields() {
+    let json = r#"{"enabled":true,"serverUrl":"u","username":"x","password":"","rootPath":"/","syncProgress":true,"syncNotes":false,"syncBooks":true,"conflictPolicy":"prompt","deviceId":"d1"}"#;
+    let c: SyncConfig = serde_json::from_str(json).unwrap();
+    assert!(c.enabled);
+    assert_eq!(c.root_path, "/");
+    assert_eq!(c.s3_region, "auto");
 }
 
 #[test]
@@ -1023,8 +842,8 @@ fn sync_book_state_syncs_single_book_without_touching_others() {
 
     let a = Storage::open_in_memory().unwrap();
     let b = Storage::open_in_memory().unwrap();
-    let ca = cfg(&url, "devA", ConflictPolicy::Silent);
-    let cb = cfg(&url, "devB", ConflictPolicy::Silent);
+    let ca = cfg(&url, "devA");
+    let cb = cfg(&url, "devB");
 
     a.upsert_book(&book("bk1", file_a1.to_str().unwrap()))
         .unwrap();
@@ -1099,7 +918,7 @@ fn etag_304_skips_unchanged_and_handles_local_edits() {
     let url = start_server();
     let dir_a = tmp("etag_a");
     let a = Storage::open(&dir_a.join("reader.db")).unwrap();
-    let ca = cfg(&url, "devA", ConflictPolicy::Silent);
+    let ca = cfg(&url, "devA");
 
     let file1 = dir_a.join("books/b1.epub");
     let file2 = dir_a.join("books/b2.epub");
@@ -1157,8 +976,8 @@ fn concurrent_multi_book_sync_and_streaming_download() {
     let dir_b = tmp("conc_b");
     let a = Storage::open(&dir_a.join("reader.db")).unwrap();
     let b = Storage::open(&dir_b.join("reader.db")).unwrap();
-    let ca = cfg(&url, "devA", ConflictPolicy::Silent);
-    let cb = cfg(&url, "devB", ConflictPolicy::Silent);
+    let ca = cfg(&url, "devA");
+    let cb = cfg(&url, "devB");
 
     std::fs::create_dir_all(dir_a.join("books")).unwrap();
     std::fs::create_dir_all(dir_a.join("covers")).unwrap();
@@ -1223,67 +1042,9 @@ fn concurrent_multi_book_sync_and_streaming_download() {
     assert!(!dir_b.join("books/bk_05.epub.part").exists());
 }
 
-#[test]
-fn prompt_conflict_persists_across_304_syncs_until_resolved() {
-    let url = start_server();
-    let dir_a = tmp("prompt_304_a");
-    let dir_b = tmp("prompt_304_b");
-    let file_a = dir_a.join("b.txt");
-    std::fs::write(&file_a, b"text").unwrap();
-
-    let a = Storage::open(&dir_a.join("reader.db")).unwrap();
-    let b = Storage::open(&dir_b.join("reader.db")).unwrap();
-    let ca = cfg(&url, "devA", ConflictPolicy::Prompt);
-    let cb = cfg(&url, "devB", ConflictPolicy::Prompt);
-
-    a.upsert_book(&book("bk_p", file_a.to_str().unwrap()))
-        .unwrap();
-    a.upsert_progress(&BookProgress {
-        book_id: "bk_p".into(),
-        section_index: 1,
-        locator: "loc-1".into(),
-        fraction: 0.1,
-        page_current: 1,
-        page_total: 10,
-        updated_at: 1000,
-        device_id: "devA".into(),
-    })
-    .unwrap();
-    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
-    reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
-
-    // Device B reads to 50% and uploads.
-    b.upsert_progress(&BookProgress {
-        book_id: "bk_p".into(),
-        section_index: 5,
-        locator: "loc-5".into(),
-        fraction: 0.5,
-        page_current: 5,
-        page_total: 10,
-        updated_at: 2000,
-        device_id: "devB".into(),
-    })
-    .unwrap();
-    reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
-
-    // Device A syncs without resolving -> conflict must still be reported on repeated syncs.
-    let c1 = reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
-    assert_eq!(c1.conflicts.len(), 1);
-    let c2 = reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
-    assert_eq!(c2.conflicts.len(), 1);
-
-    // Resolve using remote -> next sync has zero conflicts.
-    reader_sync::resolve_conflict(&a, &ca, "bk_p", true).unwrap();
-    let c3 = reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
-    assert!(c3.conflicts.is_empty());
-    assert!((a.get_progress("bk_p").unwrap().unwrap().fraction - 0.5).abs() < 1e-6);
-}
-
-fn s3_cfg(endpoint: &str, bucket: &str, device: &str, policy: ConflictPolicy) -> WebDavConfig {
-    WebDavConfig {
+fn s3_cfg(endpoint: &str, bucket: &str, _device: &str) -> SyncConfig {
+    SyncConfig {
         enabled: true,
-        backend: "s3".into(),
-        server_url: String::new(),
         s3_endpoint: endpoint.into(),
         s3_region: "auto".into(),
         s3_bucket: bucket.into(),
@@ -1291,19 +1052,11 @@ fn s3_cfg(endpoint: &str, bucket: &str, device: &str, policy: ConflictPolicy) ->
         s3_secret_key: "sk".into(),
         s3_path_style: true,
         root_path: "/sync".into(),
-        sync_progress: true,
-        sync_bookmarks: true,
-        sync_notes: true,
-        sync_shelf: true,
-        sync_books: true,
-        conflict_policy: policy,
-        device_id: device.into(),
-        ..WebDavConfig::default()
     }
 }
 
 #[test]
-fn s3_sync_book_state_works_without_server_url_and_skips_incomplete_config() {
+fn s3_sync_book_state_works_and_skips_incomplete_config() {
     let bucket = "reader-bucket";
     let (endpoint, log) = start_s3_server(bucket);
     let dir_a = tmp("s3_state_a");
@@ -1318,8 +1071,8 @@ fn s3_sync_book_state_works_without_server_url_and_skips_incomplete_config() {
     a.upsert_progress(&progress("bk_s3", 0.15, 100, "A"))
         .unwrap();
 
-    let ca = s3_cfg(&endpoint, bucket, "A", ConflictPolicy::Silent);
-    let cb = s3_cfg(&endpoint, bucket, "B", ConflictPolicy::Silent);
+    let ca = s3_cfg(&endpoint, bucket, "A");
+    let cb = s3_cfg(&endpoint, bucket, "B");
     reader_sync::test_connection(&ca).unwrap();
 
     let up = reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
@@ -1368,8 +1121,8 @@ fn cover_gets_avoided_when_unused_and_delete_remote_updates_index_cache() {
 
     let a = Storage::open_in_memory().unwrap();
     let b = Storage::open_in_memory().unwrap();
-    let ca = cfg(&url, "devA", ConflictPolicy::Silent);
-    let cb = cfg(&url, "devB", ConflictPolicy::Silent);
+    let ca = cfg(&url, "devA");
+    let cb = cfg(&url, "devB");
 
     let bk_nocover = book("bk_nocover", file_nocover.to_str().unwrap());
     let mut bk_cover = book("bk_cover", file_cover.to_str().unwrap());
@@ -1431,7 +1184,7 @@ fn cover_gets_avoided_when_unused_and_delete_remote_updates_index_cache() {
         assert!(std::path::Path::new(&local_cover_b).is_file());
     }
 
-    // Device A deletes bk_cover remotely -> uses 304 on cached index.json without redundant MKCOL,
+    // Device A deletes bk_cover remotely -> uses 304 on cached index.json,
     // updates index cache ETag -> next sync_all also hits 304 on index.json.
     a.soft_delete_book("bk_cover", 9_999, true, true).unwrap();
     log.lock().unwrap().clear();
@@ -1443,10 +1196,6 @@ fn cover_gets_avoided_when_unused_and_delete_remote_updates_index_cache() {
                 .iter()
                 .any(|(m, p, st)| m == "GET" && p == "/sync/Reader/index.json" && *st == 304),
             "expected delete_remote_book to hit 304 on cached index.json: {del_reqs:?}"
-        );
-        assert!(
-            !del_reqs.iter().any(|(m, _, _)| m == "MKCOL"),
-            "expected delete_remote_book to skip redundant MKCOL: {del_reqs:?}"
         );
     }
     log.lock().unwrap().clear();
@@ -1477,8 +1226,8 @@ fn note_only_sync_hits_304_fast_path_and_handles_missing_put_etag() {
 
     let a = Storage::open_in_memory().unwrap();
     let b = Storage::open_in_memory().unwrap();
-    let ca = cfg(&url, "devA", ConflictPolicy::Silent);
-    let cb = cfg(&url, "devB", ConflictPolicy::Silent);
+    let ca = cfg(&url, "devA");
+    let cb = cfg(&url, "devB");
 
     a.upsert_book(&book("bk_n", file_a.to_str().unwrap()))
         .unwrap();
@@ -1533,7 +1282,7 @@ fn note_only_sync_hits_304_fast_path_and_handles_missing_put_etag() {
     let file_c = dir_c.join("book.txt");
     std::fs::write(&file_c, b"no put etag").unwrap();
     let c = Storage::open_in_memory().unwrap();
-    let cc = cfg(&url_no_put_etag, "devC", ConflictPolicy::Silent);
+    let cc = cfg(&url_no_put_etag, "devC");
 
     c.upsert_book(&book("bk_noetag", file_c.to_str().unwrap()))
         .unwrap();
@@ -1590,7 +1339,7 @@ fn note_only_sync_hits_304_fast_path_and_handles_missing_put_etag() {
 }
 
 #[test]
-fn s3_prescan_eliminates_state_gets_skips_unread_and_handles_pagination_and_prompt() {
+fn s3_prescan_eliminates_state_gets_skips_unread_and_handles_pagination() {
     let bucket = "reader-bucket";
     // Set max_list_keys = 2 to exercise ContinuationToken pagination across 8+ objects.
     let (endpoint, log) = start_s3_server_with_max_keys(bucket, 2);
@@ -1600,8 +1349,8 @@ fn s3_prescan_eliminates_state_gets_skips_unread_and_handles_pagination_and_prom
 
     let a = Storage::open(&dir_a.join("reader.db")).unwrap();
     let b = Storage::open(&dir_b.join("reader.db")).unwrap();
-    let ca = s3_cfg(&endpoint, bucket, "devA", ConflictPolicy::Silent);
-    let cb = s3_cfg(&endpoint, bucket, "devB", ConflictPolicy::Silent);
+    let ca = s3_cfg(&endpoint, bucket, "devA");
+    let cb = s3_cfg(&endpoint, bucket, "devB");
 
     for i in 0..5 {
         let id = format!("bk_{i}");
@@ -1692,154 +1441,15 @@ fn s3_prescan_eliminates_state_gets_skips_unread_and_handles_pagination_and_prom
         );
     }
     assert!((b.get_progress("bk_1").unwrap().unwrap().fraction - 0.55).abs() < 1e-9);
-
-    // Prompt conflict must still re-report across subsequent S3 pre-scan syncs until resolved.
-    let cb_prompt = s3_cfg(&endpoint, bucket, "devB", ConflictPolicy::Prompt);
-    a.upsert_progress(&progress("bk_0", 0.85, 5000, "devA"))
-        .unwrap();
-    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
-    b.upsert_progress(&progress("bk_0", 0.4, 3000, "devB"))
-        .unwrap();
-    let c1 = reader_sync::sync_all(&b, &cb_prompt, &dir_b).unwrap();
-    assert_eq!(c1.conflicts.len(), 1);
-    let c2 = reader_sync::sync_all(&b, &cb_prompt, &dir_b).unwrap();
-    assert_eq!(c2.conflicts.len(), 1);
-}
-
-#[test]
-fn webdav_depth_infinity_prescan_and_fallbacks_work() {
-    // 1. Full Depth: infinity support -> 0 GET state.json on idle multi-book sync.
-    let (url_full, log_full) = start_server_with_depth_mode(DepthInfinityMode::Full);
-    let dir_a = tmp("dav_inf_a");
-    let dir_b = tmp("dav_inf_b");
-    std::fs::create_dir_all(dir_a.join("books")).unwrap();
-    let a = Storage::open(&dir_a.join("reader.db")).unwrap();
-    let b = Storage::open(&dir_b.join("reader.db")).unwrap();
-    let ca = cfg(&url_full, "devA", ConflictPolicy::Silent);
-    let cb = cfg(&url_full, "devB", ConflictPolicy::Silent);
-
-    for i in 0..3 {
-        let id = format!("bk_{i}");
-        let fp = dir_a.join(format!("books/{id}.txt"));
-        std::fs::write(&fp, format!("data {i}")).unwrap();
-        a.upsert_book(&book(&id, fp.to_str().unwrap())).unwrap();
-        if i < 2 {
-            a.upsert_progress(&progress(&id, 0.25, 1000 + i as i64, "devA"))
-                .unwrap();
-        }
-    }
-    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
-    reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
-
-    let client_b = reader_sync::RemoteClient::new(&cb).unwrap();
-    log_full.lock().unwrap().clear();
-    let idle = reader_sync::sync_all_with_client(&b, &cb, &client_b, &dir_b).unwrap();
-    assert_eq!(idle.result.states_downloaded, 0);
-    assert_eq!(idle.result.states_uploaded, 0);
-    {
-        let reqs = log_full.lock().unwrap();
-        assert!(
-            reqs.iter()
-                .any(|(m, p, st)| m == "PROPFIND" && p == "/sync/Reader/books" && *st == 207),
-            "{reqs:?}"
-        );
-        assert!(
-            !reqs
-                .iter()
-                .any(|(m, p, _)| m == "GET" && p.ends_with("/state.json")),
-            "Depth: infinity idle sync should skip all GET state.json: {reqs:?}"
-        );
-    }
-
-    // 2. 403 Forbidden fallback -> marks unsupported in client and skips PROPFIND next sync.
-    let (url_403, log_403) = start_server_with_depth_mode(DepthInfinityMode::Forbidden403);
-    let dir_c = tmp("dav_403_a");
-    let dir_d = tmp("dav_403_b");
-    std::fs::create_dir_all(dir_c.join("books")).unwrap();
-    let c = Storage::open(&dir_c.join("reader.db")).unwrap();
-    let d = Storage::open(&dir_d.join("reader.db")).unwrap();
-    let cc = cfg(&url_403, "devC", ConflictPolicy::Silent);
-    let cd = cfg(&url_403, "devD", ConflictPolicy::Silent);
-    for i in 0..2 {
-        let id = format!("bk_{i}");
-        let fp = dir_c.join(format!("books/{id}.txt"));
-        std::fs::write(&fp, format!("data {i}")).unwrap();
-        c.upsert_book(&book(&id, fp.to_str().unwrap())).unwrap();
-        c.upsert_progress(&progress(&id, 0.3, 1000, "devC"))
-            .unwrap();
-    }
-    reader_sync::sync_all(&c, &cc, &dir_c).unwrap();
-    let client_d = reader_sync::RemoteClient::new(&cd).unwrap();
-    log_403.lock().unwrap().clear();
-    let first_403 = reader_sync::sync_all_with_client(&d, &cd, &client_d, &dir_d).unwrap();
-    assert_eq!(first_403.result.states_downloaded, 2);
-    {
-        let reqs = log_403.lock().unwrap();
-        assert_eq!(
-            reqs.iter()
-                .filter(|(m, p, st)| m == "PROPFIND" && p == "/sync/Reader/books" && *st == 403)
-                .count(),
-            1
-        );
-    }
-    log_403.lock().unwrap().clear();
-    let second_403 = reader_sync::sync_all_with_client(&d, &cd, &client_d, &dir_d).unwrap();
-    assert_eq!(second_403.result.states_downloaded, 0);
-    {
-        let reqs = log_403.lock().unwrap();
-        assert!(
-            !reqs.iter().any(|(m, _, _)| m == "PROPFIND"),
-            "cached unsupported client should not retry PROPFIND: {reqs:?}"
-        );
-        assert_eq!(
-            reqs.iter()
-                .filter(|(m, p, st)| m == "GET" && p.ends_with("/state.json") && *st == 304)
-                .count(),
-            2
-        );
-    }
-
-    // 3. Silent Depth: 1 clamp fallback -> detects clamp and still downloads states via GET.
-    let (url_clamp, log_clamp) = start_server_with_depth_mode(DepthInfinityMode::ClampedDepth1);
-    let dir_e = tmp("dav_clamp_a");
-    let dir_f = tmp("dav_clamp_b");
-    std::fs::create_dir_all(dir_e.join("books")).unwrap();
-    let e = Storage::open(&dir_e.join("reader.db")).unwrap();
-    let f = Storage::open(&dir_f.join("reader.db")).unwrap();
-    let ce = cfg(&url_clamp, "devE", ConflictPolicy::Silent);
-    let cf = cfg(&url_clamp, "devF", ConflictPolicy::Silent);
-    for i in 0..2 {
-        let id = format!("bk_{i}");
-        let fp = dir_e.join(format!("books/{id}.txt"));
-        std::fs::write(&fp, format!("data {i}")).unwrap();
-        e.upsert_book(&book(&id, fp.to_str().unwrap())).unwrap();
-        e.upsert_progress(&progress(&id, 0.4, 1000, "devE"))
-            .unwrap();
-    }
-    reader_sync::sync_all(&e, &ce, &dir_e).unwrap();
-    let client_f = reader_sync::RemoteClient::new(&cf).unwrap();
-    let first_clamp = reader_sync::sync_all_with_client(&f, &cf, &client_f, &dir_f).unwrap();
-    assert_eq!(first_clamp.result.states_downloaded, 2);
-    assert!((f.get_progress("bk_0").unwrap().unwrap().fraction - 0.4).abs() < 1e-9);
-    log_clamp.lock().unwrap().clear();
-    reader_sync::sync_all_with_client(&f, &cf, &client_f, &dir_f).unwrap();
-    assert!(
-        !log_clamp
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(m, _, _)| m == "PROPFIND"),
-        "clamped Depth: 1 detection should persist in client"
-    );
 }
 
 #[test]
 fn sync_library_changes_skips_state_scans_and_processes_pending_resets() {
-    let (url, log) = start_server_with_depth_mode(DepthInfinityMode::Forbidden403);
+    let (url, log) = start_server_with_log(true);
     let dir_a = tmp("lib_only_a");
     std::fs::create_dir_all(dir_a.join("books")).unwrap();
     let a = Storage::open(&dir_a.join("reader.db")).unwrap();
-    let ca = cfg(&url, "devA", ConflictPolicy::Silent);
+    let ca = cfg(&url, "devA");
 
     let f1 = dir_a.join("books/bk_existing.txt");
     std::fs::write(&f1, b"existing book").unwrap();
@@ -1876,10 +1486,6 @@ fn sync_library_changes_skips_state_scans_and_processes_pending_resets() {
             .iter()
             .any(|(m, p, _)| m == "GET" && p.ends_with("/state.json")),
         "library-only sync must not GET state.json: {reqs:?}"
-    );
-    assert!(
-        !reqs.iter().any(|(m, _, _)| m == "PROPFIND"),
-        "library-only sync must not PROPFIND books/: {reqs:?}"
     );
     assert!(
         reqs.iter()
@@ -1935,7 +1541,7 @@ fn download_retries_on_truncated_response_body() {
     let dir = tmp("retry_body");
     let dest = dir.join("book.txt");
     let url = format!("http://127.0.0.1:{port}");
-    let c = cfg(&url, "devA", ConflictPolicy::Silent);
+    let c = cfg(&url, "devA");
     let written = reader_sync::download_to(&c, "/books/book.txt", &dest).unwrap();
     assert_eq!(written, 100);
     assert_eq!(std::fs::read(&dest).unwrap(), payload);
@@ -1964,7 +1570,7 @@ fn zero_shelf_device_discovers_web_site_books() {
     std::fs::write(&file_a, b"seed").unwrap();
 
     let a = Storage::open_in_memory().unwrap();
-    let ca = cfg(&url, "devA", ConflictPolicy::Silent);
+    let ca = cfg(&url, "devA");
     a.upsert_book(&book("bk_seed", file_a.to_str().unwrap()))
         .unwrap();
     reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
@@ -1988,7 +1594,7 @@ fn zero_shelf_device_discovers_web_site_books() {
 
     // Device B is brand new: no books, no index merge to lean on.
     let b = Storage::open_in_memory().unwrap();
-    let cb = cfg(&url, "devB", ConflictPolicy::Silent);
+    let cb = cfg(&url, "devB");
     log.lock().unwrap().clear();
     let pulled = reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
 
@@ -1998,15 +1604,6 @@ fn zero_shelf_device_discovers_web_site_books() {
         pulled.result.books_added, 1,
         "only the seeded real book may be counted"
     );
-
-    // The remote `books/` directory is enumerated exactly once per sync.
-    let propfinds = log
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|(m, p, _)| m == "PROPFIND" && p == "/sync/Reader/books")
-        .count();
-    assert_eq!(propfinds, 1, "listing must not be requested twice");
 
     // The site book row was materialized and the source came through.
     let site_row = b
@@ -2053,7 +1650,7 @@ fn web_site_books_are_excluded_from_the_remote_index() {
     std::fs::write(&file_a, b"seed").unwrap();
 
     let a = Storage::open_in_memory().unwrap();
-    let ca = cfg(&url, "devA", ConflictPolicy::Silent);
+    let ca = cfg(&url, "devA");
     a.upsert_book(&book("bk_seed", file_a.to_str().unwrap()))
         .unwrap();
     a.upsert_book(&reader_model::web_site_book("web:example.org", 100))
@@ -2077,7 +1674,7 @@ fn web_site_books_are_excluded_from_the_remote_index() {
     // leaked index entry is stripped before the merge, and the discovery pass
     // is what creates the row (with its group intact).
     let b = Storage::open_in_memory().unwrap();
-    let cb = cfg(&url, "devB", ConflictPolicy::Silent);
+    let cb = cfg(&url, "devB");
     reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
     let all = b
         .list_books(&reader_storage::LibraryQuery {
@@ -2122,7 +1719,7 @@ fn s3_zero_shelf_device_discovers_web_site_books_across_pages() {
     let a = Storage::open(&dir_a.join("reader.db")).unwrap();
     let dirbook = dir_a.join("books/seed.txt");
     std::fs::write(&dirbook, b"seed").unwrap();
-    let ca = s3_cfg(&endpoint, bucket, "devA", ConflictPolicy::Silent);
+    let ca = s3_cfg(&endpoint, bucket, "devA");
     a.upsert_book(&book("bk_seed", dirbook.to_str().unwrap()))
         .unwrap();
 
@@ -2147,7 +1744,7 @@ fn s3_zero_shelf_device_discovers_web_site_books_across_pages() {
 
     // Brand-new device, no local books.
     let b = Storage::open_in_memory().unwrap();
-    let cb = s3_cfg(&endpoint, bucket, "devB", ConflictPolicy::Silent);
+    let cb = s3_cfg(&endpoint, bucket, "devB");
     let pulled = reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
 
     assert_eq!(pulled.result.books_added, 1, "only bk_seed counts");

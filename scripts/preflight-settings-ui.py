@@ -384,7 +384,7 @@ def check_missing_imports():
 SWIFT_FILES = [
     "apple/Shared/Reader/ReaderSettingsView.swift",
     "apple/Shared/TTS/TtsPanelView.swift",
-    "apple/Shared/Settings/WebDavSyncView.swift",
+    "apple/Shared/Settings/CloudSyncView.swift",
     "apple/Shared/Settings/TranslationSettingsView.swift",
 ]
 for _root, _dirs, _files in os.walk("apple/Shared/Components"):

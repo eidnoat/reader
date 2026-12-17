@@ -1,7 +1,7 @@
 import SwiftUI
 
-struct WebDavSyncView: View {
-    @StateObject private var vm = WebDavViewModel()
+struct CloudSyncView: View {
+    @StateObject private var vm = CloudSyncViewModel()
     @State private var showS3Advanced = false
     @State private var showDisableConfirm = false
     var onLibraryChanged: () -> Void
@@ -45,19 +45,16 @@ struct WebDavSyncView: View {
                 }
 
                 let activeCfg = vm.persistedConfig ?? vm.config
-                let backendName = L10n.string(activeCfg.backend == "s3" ? "sync_provider_s3" : "sync_provider_webdav")
+                let providerName = L10n.string("sync_provider_s3")
                 let endpointHint: String = {
-                    if activeCfg.backend == "s3" {
-                        let ep = activeCfg.s3Endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let bk = activeCfg.s3Bucket.trimmingCharacters(in: .whitespacesAndNewlines)
-                        return [ep, bk].filter { !$0.isEmpty }.joined(separator: " / ")
-                    }
-                    return activeCfg.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let ep = activeCfg.s3Endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let bk = activeCfg.s3Bucket.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return [ep, bk].filter { !$0.isEmpty }.joined(separator: " / ")
                 }()
-                let backendDetail = endpointHint.isEmpty ? backendName : "\(backendName) · \(endpointHint)"
+                let backendDetail = endpointHint.isEmpty ? providerName : "\(providerName) · \(endpointHint)"
                 let isPersistedEnabled: Bool = {
                     guard let persisted = vm.persistedConfig else { return false }
-                    return persisted.enabled && WebDavActions.isSyncConfigured(persisted)
+                    return persisted.enabled && CloudSyncActions.isSyncConfigured(persisted)
                 }()
                 // Only two states: active (saved, complete configuration) or off.
                 let statusText = isPersistedEnabled
@@ -73,24 +70,8 @@ struct WebDavSyncView: View {
                 }
             }
 
-            Section(L10n.string("sync_backend_title")) {
-                Picker(
-                    L10n.string("sync_backend_title"),
-                    selection: Binding(
-                        get: { vm.config.backend == "s3" ? "s3" : "webdav" },
-                        set: { newVal in
-                            vm.config.backend = newVal
-                        }
-                    )
-                ) {
-                    Text(L10n.string("sync_provider_webdav")).tag("webdav")
-                    Text(L10n.string("sync_provider_s3")).tag("s3")
-                }
-                .pickerStyle(.segmented)
-                .padding(.vertical, 2)
-
-                if vm.config.backend == "s3" {
-                    syncField(
+            Section(L10n.string("sync_provider_s3")) {
+                syncField(
                         title: L10n.string("sync_s3_endpoint_label"),
                         placeholder: "https://<account>.r2.cloudflarestorage.com",
                         text: $vm.config.s3Endpoint,
@@ -143,35 +124,7 @@ struct WebDavSyncView: View {
                             )
                         )
                     }
-                } else {
-                    syncField(
-                        title: L10n.string("sync_server_url_label"),
-                        placeholder: "https://host/dav",
-                        text: $vm.config.serverUrl,
-                        isUrl: true,
-                        isRequired: true
-                    )
-                    syncField(
-                        title: L10n.string("sync_username_label"),
-                        placeholder: L10n.string("sync_username_label"),
-                        text: $vm.config.username
-                    )
-                    syncField(
-                        title: L10n.string("sync_password_label"),
-                        placeholder: L10n.string("sync_password_label"),
-                        text: $vm.config.password,
-                        isSecure: true
-                    )
-                    syncField(
-                        title: L10n.string("sync_root_path_label"),
-                        placeholder: "/",
-                        text: $vm.config.rootPath
-                    )
-                }
-            }
-            .disabled(!vm.config.enabled)
-
-            Section {
+                // Save lives in the same grouped block as the S3 fields.
                 let btnHeight: CGFloat = isMacOS ? 34 : 44
                 let btnRadius: CGFloat = isMacOS ? 8 : 12
                 // Blocked while a required field is blank, matching the browser:
@@ -204,7 +157,7 @@ struct WebDavSyncView: View {
                     )
                     .contentShape(RoundedRectangle(cornerRadius: btnRadius, style: .continuous))
                 }
-                .buttonStyle(WebDavCompactButtonStyle())
+                .buttonStyle(SyncCompactButtonStyle())
                 .disabled(!saveAllowed)
                 .opacity(saveAllowed ? 1.0 : 0.45)
                 .animation(nil, value: vm.activeAction)
@@ -213,6 +166,8 @@ struct WebDavSyncView: View {
                 .listRowBackground(Color.clear)
                 #endif
             }
+            .disabled(!vm.config.enabled)
+
                 }
                 #if os(macOS)
                 .formStyle(.grouped)
@@ -314,7 +269,7 @@ struct WebDavSyncView: View {
 
 }
 
-private struct WebDavCompactButtonStyle: ButtonStyle {
+private struct SyncCompactButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.96 : 1.0)

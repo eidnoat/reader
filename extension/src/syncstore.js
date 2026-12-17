@@ -7,9 +7,7 @@
  *   books/web:<host>/state.json   -> { vocabEntries: [...] }
  *   vocab_status.json             -> { words: [...] }
  *
- * WebDAV is intentionally absent. Browsers cannot send `PROPFIND`/`MKCOL` to
- * most WebDAV servers because they do not answer CORS preflights, so S3 is the
- * only backend that actually works from an extension.
+ * S3 is the only sync backend, shared with the native apps.
  */
 
 import { describeError } from "./errors.js";

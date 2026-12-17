@@ -43,7 +43,7 @@ function definedVars(css) {
   return defined;
 }
 
-for (const file of ["wordbook.html"]) {
+for (const file of ["wordbook.html", "wordcard.js"]) {
   test(`${file} defines every custom property it uses`, () => {
     const css = pageCss(file);
     const used = usedVars(css);

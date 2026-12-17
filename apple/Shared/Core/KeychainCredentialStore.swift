@@ -11,7 +11,6 @@ final class KeychainCredentialStore {
     private let credentialsAccount = "sync_credentials"
 
     private struct Credentials: Codable {
-        var webdavPassword: String = ""
         var s3SecretKey: String = ""
         var translationSecrets: TranslationSecretsData? = nil
     }
@@ -29,7 +28,7 @@ final class KeychainCredentialStore {
 
     private func saveUnifiedBlob(_ creds: Credentials) {
         let hasTranslation = creds.translationSecrets.map { !isEmptyTranslationSecrets($0) } ?? false
-        if creds.webdavPassword.isEmpty && creds.s3SecretKey.isEmpty && !hasTranslation {
+        if creds.s3SecretKey.isEmpty && !hasTranslation {
             clearSecret(account: credentialsAccount)
             return
         }
@@ -47,18 +46,17 @@ final class KeychainCredentialStore {
         s.apiKey.isEmpty && s.extraHeaders.isEmpty && s.syncKeyB64.isEmpty && s.syncSaltB64.isEmpty
     }
 
-    func loadCredentials() -> (password: String, s3SecretKey: String) {
+    func loadCredentials() -> String {
         lock.lock()
         defer { lock.unlock() }
-        guard let creds = loadUnifiedBlob() else { return ("", "") }
-        return (creds.webdavPassword, creds.s3SecretKey)
+        guard let creds = loadUnifiedBlob() else { return "" }
+        return creds.s3SecretKey
     }
 
-    func saveCredentials(password: String, s3SecretKey: String) {
+    func saveCredentials(s3SecretKey: String) {
         lock.lock()
         defer { lock.unlock() }
         var blob = loadUnifiedBlob() ?? Credentials()
-        blob.webdavPassword = password
         blob.s3SecretKey = s3SecretKey
         saveUnifiedBlob(blob)
     }
@@ -68,7 +66,6 @@ final class KeychainCredentialStore {
         lock.lock()
         defer { lock.unlock() }
         var blob = loadUnifiedBlob() ?? Credentials()
-        blob.webdavPassword = ""
         blob.s3SecretKey = ""
         saveUnifiedBlob(blob)
     }

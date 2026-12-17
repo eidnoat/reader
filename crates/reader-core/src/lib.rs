@@ -50,8 +50,8 @@ use reader_formats::{
 use reader_model::{
     compute_file_book_id, compute_file_sha256, AssetKind, Book, BookFormat, BookNote, BookProgress,
     ChineseConversionMode, CustomAsset, DeviceFormFactor, PdfCropInsets, ReaderError, ReaderResult,
-    ReadingStatus, SearchHit, ShelfState, TocItem, TxtChapterSpan, ViewSettings, VocabEntry,
-    VocabLexiconItem, VocabWord, WebDavConfig, WebDavEntry,
+    ReadingStatus, SearchHit, ShelfState, SyncConfig, TocItem, TxtChapterSpan, ViewSettings,
+    VocabEntry, VocabLexiconItem, VocabWord,
 };
 use reader_storage::Storage;
 use reader_storage::VocabAddOutcome;
@@ -108,10 +108,6 @@ pub struct BookExportInfo {
 
 #[derive(Clone, PartialEq, Eq)]
 struct SyncClientCacheKey {
-    backend: String,
-    server_url: String,
-    username: String,
-    password: String,
     s3_endpoint: String,
     s3_region: String,
     s3_bucket: String,
@@ -121,12 +117,8 @@ struct SyncClientCacheKey {
 }
 
 impl SyncClientCacheKey {
-    fn from_cfg(cfg: &WebDavConfig) -> Self {
+    fn from_cfg(cfg: &SyncConfig) -> Self {
         Self {
-            backend: cfg.backend.trim().to_ascii_lowercase(),
-            server_url: cfg.server_url.trim().to_string(),
-            username: cfg.username.clone(),
-            password: cfg.password.clone(),
             s3_endpoint: cfg.s3_endpoint.trim().to_string(),
             s3_region: cfg.s3_region.trim().to_string(),
             s3_bucket: cfg.s3_bucket.trim().to_string(),
@@ -2033,30 +2025,16 @@ impl AppCore {
     }
 }
 
-const WEBDAV_CONFIG_KEY: &str = "webdav.config";
+const SYNC_CONFIG_KEY: &str = "cloud_sync.config";
+const LEGACY_WEBDAV_CONFIG_KEY: &str = "webdav.config";
 
 impl AppCore {
-    fn webdav_with_device(&self, mut cfg: WebDavConfig) -> ReaderResult<WebDavConfig> {
-        cfg.device_id = self.get_or_create_device_id()?;
-        Ok(cfg)
-    }
-
     /// Persist cloud sync settings. Plaintext secrets are never stored here.
-    pub fn save_webdav_settings(&self, mut cfg: WebDavConfig) -> ReaderResult<()> {
-        cfg.password = String::new();
+    pub fn save_sync_settings(&self, mut cfg: SyncConfig) -> ReaderResult<()> {
         cfg.s3_secret_key = String::new();
-        cfg.device_id = String::new();
-        cfg.sync_progress = true;
-        cfg.sync_bookmarks = true;
-        cfg.sync_notes = true;
-        cfg.sync_shelf = true;
-        // Vocabulary always syncs: the toggle is gone from every client and the
-        // field stays so stored configurations keep deserializing.
-        cfg.sync_vocabulary = true;
-        cfg.sync_books = true;
-        cfg.conflict_policy = reader_model::ConflictPolicy::Silent;
         self.storage
-            .set_sync_kv(WEBDAV_CONFIG_KEY, &serde_json::to_string(&cfg)?)
+            .set_sync_kv(SYNC_CONFIG_KEY, &serde_json::to_string(&cfg)?)?;
+        self.storage.delete_sync_kv(LEGACY_WEBDAV_CONFIG_KEY)
     }
 
     /// Removes the stored cloud sync configuration.
@@ -2064,29 +2042,44 @@ impl AppCore {
     /// Turning sync off is a full clear: the next load returns the default
     /// configuration and the user must enter their storage details again.
     /// Secrets live in the platform credential stores and are cleared there.
-    pub fn clear_webdav_settings(&self) -> ReaderResult<()> {
-        self.storage.delete_sync_kv(WEBDAV_CONFIG_KEY)?;
+    pub fn clear_sync_settings(&self) -> ReaderResult<()> {
+        self.storage.delete_sync_kv(SYNC_CONFIG_KEY)?;
+        self.storage.delete_sync_kv(LEGACY_WEBDAV_CONFIG_KEY)?;
         if let Ok(mut guard) = self.cached_sync_client.lock() {
             *guard = None;
         }
         Ok(())
     }
 
-    pub fn load_webdav_settings(&self) -> ReaderResult<WebDavConfig> {
-        let mut cfg: WebDavConfig = match self.storage.get_sync_kv(WEBDAV_CONFIG_KEY)? {
-            Some(s) => serde_json::from_str(&s)?,
-            None => WebDavConfig::default(),
+    pub fn load_sync_settings(&self) -> ReaderResult<SyncConfig> {
+        let raw = match self.storage.get_sync_kv(SYNC_CONFIG_KEY)? {
+            Some(s) => Some(s),
+            None => match self.storage.get_sync_kv(LEGACY_WEBDAV_CONFIG_KEY)? {
+                Some(legacy) => {
+                    let was_s3 = serde_json::from_str::<serde_json::Value>(&legacy)
+                        .ok()
+                        .and_then(|v| {
+                            v.get("backend")
+                                .and_then(|b| b.as_str())
+                                .map(|b| b.trim().eq_ignore_ascii_case("s3"))
+                        })
+                        .unwrap_or(false);
+                    self.storage.delete_sync_kv(LEGACY_WEBDAV_CONFIG_KEY)?;
+                    if was_s3 {
+                        self.storage.set_sync_kv(SYNC_CONFIG_KEY, &legacy)?;
+                        Some(legacy)
+                    } else {
+                        None
+                    }
+                }
+                None => None,
+            },
         };
-        cfg.sync_progress = true;
-        cfg.sync_bookmarks = true;
-        cfg.sync_notes = true;
-        cfg.sync_shelf = true;
-        // A configuration saved while the toggle existed may still say false;
-        // treat it as on, so vocabulary sync cannot be left silently disabled.
-        cfg.sync_vocabulary = true;
-        cfg.sync_books = true;
-        cfg.conflict_policy = reader_model::ConflictPolicy::Silent;
-        self.webdav_with_device(cfg)
+        let cfg: SyncConfig = match raw {
+            Some(s) => serde_json::from_str(&s)?,
+            None => SyncConfig::default(),
+        };
+        Ok(cfg)
     }
 
     pub fn get_sync_logs(&self) -> Vec<String> {
@@ -2095,7 +2088,7 @@ impl AppCore {
 
     fn get_or_create_sync_client(
         &self,
-        cfg: &WebDavConfig,
+        cfg: &SyncConfig,
     ) -> ReaderResult<Arc<reader_sync::RemoteClient>> {
         let key = SyncClientCacheKey::from_cfg(cfg);
         if let Ok(guard) = self.cached_sync_client.lock() {
@@ -2112,16 +2105,15 @@ impl AppCore {
         Ok(client)
     }
 
-    pub fn webdav_test(&self, cfg: WebDavConfig) -> ReaderResult<()> {
+    pub fn sync_test_connection(&self, cfg: SyncConfig) -> ReaderResult<()> {
         reader_sync::test_connection(&cfg)
     }
 
-    pub fn webdav_sync(&self, cfg: WebDavConfig) -> ReaderResult<reader_sync::SyncOutcome> {
+    pub fn sync_cloud(&self, cfg: SyncConfig) -> ReaderResult<reader_sync::SyncOutcome> {
         let _guard = self
             .library_sync_mutex
             .lock()
             .map_err(|_| ReaderError::Storage("library sync mutex poisoned".to_string()))?;
-        let cfg = self.webdav_with_device(cfg)?;
         let client = self.get_or_create_sync_client(&cfg)?;
         match reader_sync::sync_all_with_locks(
             &self.storage,
@@ -2138,12 +2130,11 @@ impl AppCore {
         }
     }
 
-    pub fn webdav_sync_library(&self, cfg: WebDavConfig) -> ReaderResult<reader_sync::SyncOutcome> {
+    pub fn sync_cloud_library(&self, cfg: SyncConfig) -> ReaderResult<reader_sync::SyncOutcome> {
         let _guard = self
             .library_sync_mutex
             .lock()
             .map_err(|_| ReaderError::Storage("library sync mutex poisoned".to_string()))?;
-        let cfg = self.webdav_with_device(cfg)?;
         let client = self.get_or_create_sync_client(&cfg)?;
         match reader_sync::sync_library_changes_with_locks(
             &self.storage,
@@ -2163,18 +2154,15 @@ impl AppCore {
             // this device. Bump the version after a successful sync so open
             // readers re-fetch the marker lexicon; the extra bump costs nothing
             // because renderers only redraw on a value change.
-            if cfg.sync_vocabulary {
-                self.bump_vocab_version();
-            }
+            self.bump_vocab_version();
         })
     }
 
-    pub fn webdav_sync_book_state(
+    pub fn sync_cloud_book_state(
         &self,
-        cfg: WebDavConfig,
+        cfg: SyncConfig,
         book_id: &str,
     ) -> ReaderResult<reader_sync::SyncOutcome> {
-        let cfg = self.webdav_with_device(cfg)?;
         let client = self.get_or_create_sync_client(&cfg)?;
         let outcome = reader_sync::sync_book_state_with_locks(
             &self.storage,
@@ -2183,52 +2171,28 @@ impl AppCore {
             book_id,
             Some(&self.book_state_locks),
         )?;
-        if cfg.sync_vocabulary {
-            self.bump_vocab_version();
-        }
+        self.bump_vocab_version();
         Ok(outcome)
     }
 
-    pub fn webdav_sync_vocab_status(&self, cfg: WebDavConfig) -> ReaderResult<()> {
-        let cfg = self.webdav_with_device(cfg)?;
+    pub fn sync_cloud_vocab_status(&self, cfg: SyncConfig) -> ReaderResult<()> {
         let client = self.get_or_create_sync_client(&cfg)?;
         reader_sync::sync_vocab_status_with_client(&self.storage, &cfg, &client)?;
-        if cfg.sync_vocabulary {
-            self.bump_vocab_version();
-        }
+        self.bump_vocab_version();
         Ok(())
     }
 
-    pub fn webdav_delete_remote_book(&self, cfg: WebDavConfig, book_id: &str) -> ReaderResult<()> {
+    pub fn delete_remote_book(&self, cfg: SyncConfig, book_id: &str) -> ReaderResult<()> {
         let _guard = self
             .library_sync_mutex
             .lock()
             .map_err(|_| ReaderError::Storage("library sync mutex poisoned".to_string()))?;
-        let cfg = self.webdav_with_device(cfg)?;
         let client = self.get_or_create_sync_client(&cfg)?;
         reader_sync::delete_remote_book_with_locks(
             &self.storage,
             &cfg,
             &client,
             book_id,
-            Some(&self.book_state_locks),
-        )
-    }
-
-    pub fn webdav_resolve_conflict(
-        &self,
-        cfg: WebDavConfig,
-        book_id: &str,
-        use_remote: bool,
-    ) -> ReaderResult<()> {
-        let cfg = self.webdav_with_device(cfg)?;
-        let client = self.get_or_create_sync_client(&cfg)?;
-        reader_sync::resolve_conflict_with_locks(
-            &self.storage,
-            &cfg,
-            &client,
-            book_id,
-            use_remote,
             Some(&self.book_state_locks),
         )
     }
@@ -2248,7 +2212,7 @@ impl AppCore {
         }
     }
 
-    pub fn webdav_download_book(&self, cfg: WebDavConfig, book_id: &str) -> ReaderResult<Book> {
+    pub fn download_remote_book(&self, cfg: SyncConfig, book_id: &str) -> ReaderResult<Book> {
         struct ProgressGuard<'a> {
             map: &'a std::sync::Mutex<std::collections::HashMap<String, (u64, Option<u64>)>>,
             cancellations: &'a std::sync::Mutex<
@@ -2280,7 +2244,6 @@ impl AppCore {
             book_id: book_id.to_string(),
         };
 
-        let cfg = self.webdav_with_device(cfg)?;
         let client = self.get_or_create_sync_client(&cfg)?;
         let local_path = reader_sync::download_book_with_client(
             &self.storage,
@@ -2347,26 +2310,6 @@ impl AppCore {
             }
         }
         Ok(book)
-    }
-
-    pub fn webdav_browse(&self, cfg: WebDavConfig, path: &str) -> ReaderResult<Vec<WebDavEntry>> {
-        let client = self.get_or_create_sync_client(&cfg)?;
-        reader_sync::browse_with_client(&client, path)
-    }
-
-    /// Download an arbitrary remote file and import it into the library.
-    pub fn webdav_import_file(
-        &self,
-        cfg: WebDavConfig,
-        remote_path: &str,
-        filename: &str,
-    ) -> ReaderResult<Book> {
-        let client = self.get_or_create_sync_client(&cfg)?;
-        let tmp = self.cache_dir.join("webdav_import").join(filename);
-        reader_sync::download_to_with_client(&client, remote_path, &tmp)?;
-        let res = self.import_book(&tmp, filename);
-        let _ = std::fs::remove_file(&tmp);
-        res
     }
 }
 
@@ -2717,57 +2660,96 @@ mod tests {
     }
 
     #[test]
-    fn webdav_settings_always_keep_vocabulary_sync_on() {
-        let root = test_root("sync_vocab_always_on");
+    fn saved_sync_settings_omit_removed_fields() {
+        let root = test_root("saved_sync_omit_removed");
         let _ = std::fs::remove_dir_all(&root);
         let core = AppCore::open(root.join("data"), root.join("cache"), None).unwrap();
 
-        // Saving a configuration with the flag off stores it as on: the toggle is
-        // gone from every client.
-        let cfg = reader_model::WebDavConfig {
-            sync_vocabulary: false,
+        let cfg = reader_model::SyncConfig {
+            enabled: true,
+            s3_endpoint: "https://s3.example.com".into(),
+            s3_access_key: "ak".into(),
             ..Default::default()
         };
-        core.save_webdav_settings(cfg).unwrap();
-        assert!(core.load_webdav_settings().unwrap().sync_vocabulary);
-
-        // A configuration an older build wrote with the flag off is also read as
-        // on, so vocabulary sync cannot stay silently disabled after the upgrade.
-        let stale = reader_model::WebDavConfig {
-            sync_vocabulary: false,
-            ..Default::default()
-        };
-        core.storage
-            .set_sync_kv(WEBDAV_CONFIG_KEY, &serde_json::to_string(&stale).unwrap())
-            .unwrap();
-        assert!(core.load_webdav_settings().unwrap().sync_vocabulary);
+        core.save_sync_settings(cfg).unwrap();
+        let raw = core.storage.get_sync_kv(SYNC_CONFIG_KEY).unwrap().unwrap();
+        for legacy_key in [
+            "syncProgress",
+            "syncBookmarks",
+            "syncNotes",
+            "syncShelf",
+            "syncVocabulary",
+            "syncBooks",
+            "conflictPolicy",
+        ] {
+            assert!(
+                !raw.contains(legacy_key),
+                "unexpected legacy key {legacy_key}: {raw}"
+            );
+        }
 
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
-    fn clearing_webdav_settings_removes_the_stored_configuration() {
-        let root = test_root("clear_webdav_settings");
+    fn clearing_sync_settings_removes_the_stored_configuration() {
+        let root = test_root("clear_sync_settings");
         let _ = std::fs::remove_dir_all(&root);
         let core = AppCore::open(root.join("data"), root.join("cache"), None).unwrap();
 
-        let cfg = reader_model::WebDavConfig {
+        let cfg = reader_model::SyncConfig {
             enabled: true,
-            backend: "s3".to_string(),
             s3_endpoint: "https://s3.example.com".to_string(),
             s3_bucket: "reader".to_string(),
             s3_access_key: "key".to_string(),
             ..Default::default()
         };
-        core.save_webdav_settings(cfg).unwrap();
-        assert!(!core.load_webdav_settings().unwrap().s3_endpoint.is_empty());
+        core.save_sync_settings(cfg).unwrap();
+        assert!(!core.load_sync_settings().unwrap().s3_endpoint.is_empty());
 
-        core.clear_webdav_settings().unwrap();
-        let cleared = core.load_webdav_settings().unwrap();
+        core.clear_sync_settings().unwrap();
+        let cleared = core.load_sync_settings().unwrap();
         assert!(!cleared.enabled);
-        assert_eq!(cleared.backend, "webdav");
         assert!(cleared.s3_endpoint.is_empty());
         assert!(cleared.s3_access_key.is_empty());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn legacy_config_migrates_s3_but_drops_webdav() {
+        let root = test_root("legacy_config");
+        let _ = std::fs::remove_dir_all(&root);
+        let core = AppCore::open(root.join("data"), root.join("cache"), None).unwrap();
+
+        let legacy_s3 = r#"{"enabled":true,"backend":"s3","serverUrl":"","username":"u","password":"p","rootPath":"/","s3Endpoint":"https://s3.example.com","s3Region":"auto","s3Bucket":"reader","s3AccessKey":"ak","s3PathStyle":true,"syncProgress":true,"syncBookmarks":true,"syncNotes":true,"syncShelf":true,"syncBooks":true,"conflictPolicy":"silent","deviceId":""}"#;
+        core.storage
+            .set_sync_kv(LEGACY_WEBDAV_CONFIG_KEY, legacy_s3)
+            .unwrap();
+        let migrated = core.load_sync_settings().unwrap();
+        assert!(migrated.enabled);
+        assert_eq!(migrated.s3_endpoint, "https://s3.example.com");
+        assert_eq!(migrated.s3_access_key, "ak");
+        assert!(core
+            .storage
+            .get_sync_kv(LEGACY_WEBDAV_CONFIG_KEY)
+            .unwrap()
+            .is_none());
+        assert!(core.storage.get_sync_kv(SYNC_CONFIG_KEY).unwrap().is_some());
+
+        let legacy_webdav = r#"{"enabled":true,"backend":"webdav","serverUrl":"https://dav.example.com","username":"u","password":"p","rootPath":"/","syncProgress":true,"conflictPolicy":"silent","deviceId":""}"#;
+        core.clear_sync_settings().unwrap();
+        core.storage
+            .set_sync_kv(LEGACY_WEBDAV_CONFIG_KEY, legacy_webdav)
+            .unwrap();
+        let dropped = core.load_sync_settings().unwrap();
+        assert!(!dropped.enabled);
+        assert!(dropped.s3_endpoint.is_empty());
+        assert!(core
+            .storage
+            .get_sync_kv(LEGACY_WEBDAV_CONFIG_KEY)
+            .unwrap()
+            .is_none());
 
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -3461,11 +3443,11 @@ mod tests {
                     let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
                     let mut parts = head.lines().next().unwrap_or("").split(' ');
                     let method = parts.next().unwrap_or("").to_string();
-                    let path = parts
-                        .next()
-                        .unwrap_or("")
-                        .strip_prefix("/dav")
-                        .unwrap_or("")
+                    let raw_target = parts.next().unwrap_or("");
+                    let (raw_path, query) = raw_target.split_once('?').unwrap_or((raw_target, ""));
+                    let path = raw_path
+                        .strip_prefix("/reader")
+                        .unwrap_or(raw_path)
                         .trim_end_matches('/')
                         .to_string();
                     let len: usize = head
@@ -3493,12 +3475,14 @@ mod tests {
                     }
 
                     let (status, resp) = match method.as_str() {
-                        "MKCOL" => ("201 Created", Vec::new()),
-                        "PROPFIND" => ("403 Forbidden", Vec::new()),
                         "PUT" => {
                             files.lock().unwrap().insert(path, body);
-                            ("201 Created", Vec::new())
+                            ("200 OK", Vec::new())
                         }
+                        "GET" if path.is_empty() || query.contains("list-type=2") => (
+                            "200 OK",
+                            b"<?xml version=\"1.0\"?><ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><IsTruncated>false</IsTruncated></ListBucketResult>".to_vec(),
+                        ),
                         "GET" => match files.lock().unwrap().get(&path) {
                             Some(b) => ("200 OK", b.clone()),
                             None => ("404 Not Found", Vec::new()),
@@ -3515,30 +3499,25 @@ mod tests {
             }
         });
 
-        let cfg = WebDavConfig {
+        let cfg = SyncConfig {
             enabled: true,
-            server_url: format!("http://127.0.0.1:{port}/dav"),
-            username: "u".into(),
-            password: "p".into(),
+            s3_endpoint: format!("http://127.0.0.1:{port}"),
+            s3_bucket: "reader".into(),
+            s3_access_key: "ak".into(),
+            s3_secret_key: "sk".into(),
             root_path: "/sync".into(),
-            sync_progress: true,
-            sync_bookmarks: true,
-            sync_notes: true,
-            sync_shelf: true,
-            sync_books: true,
-            conflict_policy: reader_model::ConflictPolicy::Silent,
-            ..WebDavConfig::default()
+            ..SyncConfig::default()
         };
 
         let core_sync = Arc::clone(&core);
         let cfg_sync = cfg.clone();
-        let sync_thread = std::thread::spawn(move || core_sync.webdav_sync(cfg_sync));
+        let sync_thread = std::thread::spawn(move || core_sync.sync_cloud(cfg_sync));
 
         upload_started_rx
             .recv_timeout(std::time::Duration::from_secs(5))
             .expect("upload did not start in time");
 
-        // While `webdav_sync` is blocked uploading `bk_upload`, updating and syncing `bk_other`'s
+        // While `sync_cloud` is blocked uploading `bk_upload`, updating and syncing `bk_other`'s
         // state must complete promptly without waiting on `library_sync_mutex`.
         core.save_progress(&bk_other.book_id, 0, "char:42".to_string(), 0.5, 5, 10)
             .unwrap();
@@ -3547,13 +3526,13 @@ mod tests {
         let cfg_state = cfg.clone();
         let other_id = bk_other.book_id.clone();
         std::thread::spawn(move || {
-            let res = core_state.webdav_sync_book_state(cfg_state, &other_id);
+            let res = core_state.sync_cloud_book_state(cfg_state, &other_id);
             let _ = done_tx.send(res);
         });
 
         let state_res = done_rx
             .recv_timeout(std::time::Duration::from_secs(2))
-            .expect("webdav_sync_book_state blocked on library upload!")
+            .expect("sync_cloud_book_state blocked on library upload!")
             .unwrap();
         assert_eq!(state_res.result.states_uploaded, 1);
 

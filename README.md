@@ -10,7 +10,7 @@ A lightweight, distraction-free, cross-platform e-book reader built on a shared 
   - **PDF**: Powered by PDFium with tiled zoom, single/continuous/two-page spread modes, dark-mode inversion, outline navigation, and text search.
 - **Customizable Reading Experience**: Custom fonts (`.ttf`/`.otf`/`.woff2`), typography and margin controls, built-in & custom themes, paper textures, tablet/foldable multi-column layouts, Simplified/Traditional Chinese conversion, highlights, and Markdown note export. Layout preferences are scoped per device and per book (never synced).
 - **Library & Search**: SHA-256 deduplication, sorting, filtering, custom shelves, metadata/cover editing, and local FTS5 full-text search.
-- **WebDAV Sync**: Incremental two-way sync for reading progress, highlights/notes, and book files/covers with on-demand downloads, a remote directory browser, and platform-native credential encryption (Android Keystore / Apple Keychain).
+- **Cloud Sync (S3)**: Incremental two-way sync for reading progress, highlights/notes, and book files/covers with on-demand downloads and platform-native credential encryption (Android Keystore / Apple Keychain).
 - **Edge TTS**: Built-in Microsoft Edge neural TTS in Rust with local disk LRU audio caching, background/lock-screen playback, real-time `0.5x–3.0x` speed control, sleep timer, and sentence highlight tracking.
 
 ## Project Structure
@@ -21,7 +21,7 @@ A lightweight, distraction-free, cross-platform e-book reader built on a shared 
 │   ├── reader-storage/   # Bundled SQLite (FTS5), migrations, LRU caches
 │   ├── reader-formats/   # TXT, EPUB 2/3, and PDFium parsers/renderers
 │   ├── reader-tts/       # Edge TTS WebSocket client and text segmentation
-│   ├── reader-sync/      # WebDAV client and two-way sync engine
+│   ├── reader-sync/      # S3 client and two-way sync engine
 │   ├── reader-core/      # Cross-platform core facade and async use cases
 │   └── reader-ffi/       # UniFFI bindings (Kotlin & Swift) and uniffi-bindgen CLI
 ├── android/              # Kotlin + Jetpack Compose + Material 3 Adaptive + Media3
