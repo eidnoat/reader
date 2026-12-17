@@ -476,6 +476,7 @@ fun ReaderRoot(
                             onOpenCloudSync = { settingsSubPage = SettingsSubPage.CloudSync },
                             onOpenDefaultReadingLayout = { settingsSubPage = SettingsSubPage.DefaultReadingSettings },
                             onOpenTranslation = { settingsSubPage = SettingsSubPage.Translation },
+                            refreshKey = if (settingsSubPage == SettingsSubPage.Main) 0 else 1,
                         )
                     }
                 }

@@ -819,6 +819,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             put("readingFlow", s.readingFlow)
             put("pageTurnAnimation", "push")
             put("nativeChapterPager", true)
+            put("nativeFirstPaint", true)
             put("scrollNextHint", str(R.string.reader_scroll_next_chapter_hint))
             put("scrollPrevHint", str(R.string.reader_scroll_prev_chapter_hint))
             put("effectiveColumns", effCols)
@@ -2199,9 +2200,11 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     /// Refreshes the markers and pushes the current book to the remote, so a
     /// change made mid-book is visible on other devices without waiting for
     /// the reader to close.
-    suspend fun onVocabChanged() {
+    suspend fun onVocabChanged(syncBookIds: Collection<String> = emptyList()) {
         refreshVocabLexicon()
-        _uiState.value.book?.bookId?.let { syncVocabForBook(it) }
+        val books = syncBookIds.filter { it.isNotBlank() }.distinct()
+            .ifEmpty { listOfNotNull(_uiState.value.book?.bookId) }
+        books.forEach { syncVocabForBook(it) }
     }
 
     /// Current lexicon JSON, for callers that must repaint immediately.
@@ -2213,9 +2216,9 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     /// reader closed or the app resumed, so it was missing on other devices
     /// until then. Failures are ignored: the regular sync retries later.
     fun syncVocabForBook(bookId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching { WebDavActions.syncBookStateIfEnabled(getApplication(), bookId) }
-        }
+        // The worker's coalesced background scope survives leaving the reader,
+        // so a deletion/collection mid-book is not cancelled with this screen.
+        WebDavActions.triggerBookStateSync(getApplication(), bookId)
     }
 
     /** Opens the detail for a tapped vocabulary word inside the reader. */

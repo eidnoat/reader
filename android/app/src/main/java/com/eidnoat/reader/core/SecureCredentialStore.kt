@@ -67,6 +67,14 @@ class SecureCredentialStore(context: Context) {
         saveUnifiedJson(obj)
     }
 
+    /** Removes cloud-sync secrets while keeping translation secrets in the same blob. */
+    fun clearSyncCredentials() {
+        val obj = loadUnifiedJson() ?: return
+        obj.remove("webdavPassword")
+        obj.remove("s3SecretKey")
+        saveUnifiedJson(obj)
+    }
+
     data class TranslationHeaderData(val name: String, val value: String)
 
     data class TranslationSecretsData(

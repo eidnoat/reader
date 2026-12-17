@@ -3,16 +3,40 @@ import SwiftUI
 struct WebDavSyncView: View {
     @StateObject private var vm = WebDavViewModel()
     @State private var showS3Advanced = false
+    @State private var showDisableConfirm = false
     var onLibraryChanged: () -> Void
 
     var body: some View {
+        content
+            // Applies to the macOS tab, which keeps its @StateObject between
+            // visits: unsaved edits must not survive leaving the screen.
+            .onAppear { vm.reloadFromPersisted() }
+            .alert(L10n.string("sync_disable_confirm_title"), isPresented: $showDisableConfirm) {
+                Button(L10n.string("action_cancel"), role: .cancel) {}
+                Button(L10n.string("sync_disable_confirm_action"), role: .destructive) {
+                    vm.disableCloudSync()
+                }
+            } message: {
+                Text(L10n.string("sync_disable_confirm_body"))
+            }
+    }
+
+    private var content: some View {
         Group {
             if vm.loaded {
                 Form {
             Section {
                 Toggle(isOn: Binding(
                     get: { vm.config.enabled },
-                    set: { vm.setCloudSyncEnabled($0) }
+                    set: { newVal in
+                        // Turning sync off is destructive and always asks first;
+                        // the switch stays on until the user confirms.
+                        if newVal {
+                            vm.setCloudSyncEnabled(true)
+                        } else {
+                            showDisableConfirm = true
+                        }
+                    }
                 )) {
                     HStack(spacing: 12) {
                         SettingsRowIcon(systemName: "icloud.fill", color: .cyan)
@@ -30,24 +54,15 @@ struct WebDavSyncView: View {
                     }
                     return activeCfg.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines)
                 }()
-                let hasConfiguredBackend: Bool = {
-                    if activeCfg.backend == "s3" {
-                        return !activeCfg.s3Endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            || !activeCfg.s3AccessKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    }
-                    return !activeCfg.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                }()
                 let backendDetail = endpointHint.isEmpty ? backendName : "\(backendName) · \(endpointHint)"
-                let isPersistedEnabled = vm.persistedConfig?.enabled == true
-                let statusText: String = {
-                    if isPersistedEnabled {
-                        return L10n.format("sync_active_backend_fmt", backendDetail)
-                    }
-                    if hasConfiguredBackend {
-                        return L10n.format("translation_paused_service_fmt", backendName)
-                    }
-                    return L10n.string("translation_unconfigured_status")
+                let isPersistedEnabled: Bool = {
+                    guard let persisted = vm.persistedConfig else { return false }
+                    return persisted.enabled && WebDavActions.isSyncConfigured(persisted)
                 }()
+                // Only two states: active (saved, complete configuration) or off.
+                let statusText = isPersistedEnabled
+                    ? L10n.format("sync_active_backend_fmt", backendDetail)
+                    : L10n.string("sync_status_off")
                 HStack(spacing: 8) {
                     Circle()
                         .fill(isPersistedEnabled ? Color.green : Color.secondary.opacity(0.55))
@@ -79,8 +94,13 @@ struct WebDavSyncView: View {
                         title: L10n.string("sync_s3_endpoint_label"),
                         placeholder: "https://<account>.r2.cloudflarestorage.com",
                         text: $vm.config.s3Endpoint,
-                        isUrl: true
+                        isUrl: true,
+                        isRequired: true
                     )
+                    // Not required: an empty bucket uses DEFAULT_S3_BUCKET, which
+                    // the placeholder shows. The label stays the field's name --
+                    // rewriting it to the value made the label and the field read
+                    // the same once something was typed.
                     syncField(
                         title: L10n.string("sync_s3_bucket_label"),
                         placeholder: "reader",
@@ -89,13 +109,15 @@ struct WebDavSyncView: View {
                     syncField(
                         title: L10n.string("sync_s3_access_key_label"),
                         placeholder: L10n.string("sync_s3_access_key_label"),
-                        text: $vm.config.s3AccessKey
+                        text: $vm.config.s3AccessKey,
+                        isRequired: true
                     )
                     syncField(
                         title: L10n.string("sync_s3_secret_key_label"),
                         placeholder: L10n.string("sync_s3_secret_key_label"),
                         text: $vm.config.s3SecretKey,
-                        isSecure: true
+                        isSecure: true,
+                        isRequired: true
                     )
                     DisclosureRow(
                         L10n.string("sync_s3_advanced_title"),
@@ -108,7 +130,7 @@ struct WebDavSyncView: View {
                         )
                         syncField(
                             title: L10n.string("sync_root_path_label"),
-                            placeholder: "/Reader",
+                            placeholder: "/",
                             text: $vm.config.rootPath
                         )
                         Toggle(
@@ -126,7 +148,8 @@ struct WebDavSyncView: View {
                         title: L10n.string("sync_server_url_label"),
                         placeholder: "https://host/dav",
                         text: $vm.config.serverUrl,
-                        isUrl: true
+                        isUrl: true,
+                        isRequired: true
                     )
                     syncField(
                         title: L10n.string("sync_username_label"),
@@ -141,29 +164,19 @@ struct WebDavSyncView: View {
                     )
                     syncField(
                         title: L10n.string("sync_root_path_label"),
-                        placeholder: "/Reader",
+                        placeholder: "/",
                         text: $vm.config.rootPath
                     )
                 }
             }
             .disabled(!vm.config.enabled)
 
-            Section(L10n.string("sync_vocabulary_label")) {
-                Toggle(isOn: Binding(
-                    get: { vm.config.syncVocabulary },
-                    set: { newValue in
-                        vm.updateAndPersistConfig { $0.syncVocabulary = newValue }
-                    }
-                )) {
-                    Text(L10n.string("sync_vocabulary_label"))
-                }
-                .disabled(!vm.config.enabled)
-            }
-
             Section {
                 let btnHeight: CGFloat = isMacOS ? 34 : 44
                 let btnRadius: CGFloat = isMacOS ? 8 : 12
-                let saveAllowed = vm.config.enabled && !vm.busy
+                // Blocked while a required field is blank, matching the browser:
+                // a Save that can only fail reads as broken rather than conditional.
+                let saveAllowed = vm.config.enabled && vm.configComplete && !vm.busy
                 Button {
                     vm.save(onSynced: onLibraryChanged)
                 } label: {
@@ -242,19 +255,27 @@ struct WebDavSyncView: View {
         #endif
     }
 
+    /// A labelled field, optionally marked as required.
+    ///
+    /// The marker exists because Save stays disabled until the required fields
+    /// are filled; without it the disabled button has no visible cause.
     @ViewBuilder
     private func syncField(
         title: String,
         placeholder: String,
         text: Binding<String>,
         isSecure: Bool = false,
-        isUrl: Bool = false
+        isUrl: Bool = false,
+        isRequired: Bool = false
     ) -> some View {
         #if os(macOS)
         VStack(alignment: .leading, spacing: 5) {
-            Text(title)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
+            HStack(spacing: 2) {
+                Text(title)
+                if isRequired { Text("*").foregroundStyle(.red) }
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.secondary)
             if isSecure {
                 SecureField("", text: text, prompt: Text(placeholder))
                     .labelsHidden()
@@ -268,9 +289,12 @@ struct WebDavSyncView: View {
         .padding(.vertical, 3)
         #else
         VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.caption)
-                .foregroundColor(.secondary)
+            HStack(spacing: 2) {
+                Text(title)
+                if isRequired { Text("*").foregroundColor(.red) }
+            }
+            .font(.caption)
+            .foregroundColor(.secondary)
             if isSecure {
                 SecureField(placeholder, text: text)
             } else if isUrl {
@@ -288,14 +312,6 @@ struct WebDavSyncView: View {
         #endif
     }
 
-    private func binding(_ keyPath: WritableKeyPath<WebDavConfigDto, Bool>) -> Binding<Bool> {
-        Binding(
-            get: { vm.config[keyPath: keyPath] },
-            set: { newVal in
-                vm.updateAndPersistConfig { $0[keyPath: keyPath] = newVal }
-            }
-        )
-    }
 }
 
 private struct WebDavCompactButtonStyle: ButtonStyle {

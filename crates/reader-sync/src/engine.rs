@@ -6,9 +6,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use reader_model::{
-    compute_file_sha256, Book, BookFormat, BookNote, BookProgress, ChineseConversionMode,
-    ConflictPolicy, NoteType, PdfCropInsets, ReaderError, ReaderResult, ReadingStatus, ShelfState,
-    SyncResult, TranslationSecrets, VocabEntry, VocabWordStatus, WebDavConfig, WebDavEntry,
+    compute_file_sha256, is_web_site_book, web_site_book, Book, BookFormat, BookNote, BookProgress,
+    ChineseConversionMode, ConflictPolicy, NoteType, PdfCropInsets, ReaderError, ReaderResult,
+    ReadingStatus, ShelfState, SyncResult, TranslationSecrets, VocabEntry, VocabWordStatus,
+    WebDavConfig, WebDavEntry, WEB_BOOK_PREFIX,
 };
 use reader_storage::{LibraryQuery, Storage};
 use serde::{Deserialize, Serialize};
@@ -636,31 +637,6 @@ fn merge_notes(local: &[BookNote], remote: &[BookNote]) -> (Vec<BookNote>, bool,
     let mut merged: Vec<BookNote> = map.into_values().collect();
     merged.sort_by(|a, b| a.note_id.cmp(&b.note_id));
     (merged, local_changed, remote_changed)
-}
-
-/// Trims every lemma back to three live sources after a merge.
-///
-/// This is a cross-book rule, so it runs once all books have been merged
-/// rather than inside the parallel workers. Returns the distinct book ids that
-/// lost an entry, so the caller can re-upload their state.
-fn enforce_vocab_limits(storage: &Storage) -> ReaderResult<Vec<String>> {
-    let lemmas = storage.vocab_lemmas()?;
-    if lemmas.is_empty() {
-        return Ok(Vec::new());
-    }
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0);
-    let mut affected: Vec<String> = Vec::new();
-    for lemma in lemmas {
-        for (_, book_id) in storage.vocab_enforce_lemma_limit(&lemma, now)? {
-            if !affected.contains(&book_id) {
-                affected.push(book_id);
-            }
-        }
-    }
-    Ok(affected)
 }
 
 /// Last-writer-wins merge for vocabulary sources, mirroring [`merge_notes`].
@@ -1426,6 +1402,10 @@ fn sync_with_options(
 
     let locals = storage.list_books(&LibraryQuery {
         include_deleted: true,
+        // Site books must be visible here so the state pass syncs their
+        // `books/<id>/state.json`. Every library surface keeps the default
+        // (`false`) and therefore never sees them.
+        include_web_sites: true,
         ..Default::default()
     })?;
     let mut local_map: HashMap<String, Book> =
@@ -1438,6 +1418,21 @@ fn sync_with_options(
     let mut cover_tasks: Vec<CoverDownloadTask> = Vec::new();
 
     // ---- index merge ----
+    // Drop any site book that leaked into the remote index (an older build or a
+    // manual write). Leaving it there would make `book_from_entry` re-create it
+    // as an ordinary book below, losing `group_name` and surfacing it on the
+    // shelf of every device that trusts the index.
+    let leaked_web_ids: Vec<String> = index
+        .books
+        .iter()
+        .filter(|e| e.book_id.starts_with(WEB_BOOK_PREFIX))
+        .map(|e| e.book_id.clone())
+        .collect();
+    if !leaked_web_ids.is_empty() {
+        index.books.retain(|e| !leaked_web_ids.contains(&e.book_id));
+        index_dirty = true;
+    }
+
     let mut remote_pos: HashMap<String, usize> = index
         .books
         .iter()
@@ -1447,6 +1442,12 @@ fn sync_with_options(
     let ids: Vec<String> = local_map.keys().cloned().collect();
     for id in &ids {
         let local = local_map.get(id).cloned().expect("present");
+        // Site books live only in `books/<id>/state.json`. Pushing them into
+        // `index.json` would leak them to old clients and to any device that
+        // trusts the index, so they are excluded from the index merge entirely.
+        if is_web_site_book(&local) {
+            continue;
+        }
         match remote_pos.get(id) {
             None => {
                 if local.deleted_at.is_some() {
@@ -1671,11 +1672,51 @@ fn sync_with_options(
     }
 
     // ---- priority per-book state sync (concurrent, before large file uploads) ----
-    let active_books: Vec<Book> = local_map
+    let mut active_books: Vec<Book> = local_map
         .values()
         .filter(|b| b.deleted_at.is_none())
         .cloned()
         .collect();
+
+    // ---- web site book discovery ----
+    // A brand-new device may have zero imported books and still want its web
+    // vocabulary back, so this must run *before* the `!active_books.is_empty()`
+    // gate below. Site books are also invisible to the index merge, so they can
+    // only be found by listing the remote `books/` directory. Rows are
+    // materialized here — before any `vocab_entries` is written — because
+    // `vocab_entries.book_id` is a foreign key.
+    //
+    // The listing is fetched at most once per sync and shared with the state
+    // pass below, which previously issued a second, identical enumeration.
+    let web_listing = if include_states && cfg.sync_vocabulary {
+        client.list_book_state_etags(&format!("{base}/books"))?
+    } else {
+        None
+    };
+    if let Some(listing) = web_listing.as_ref() {
+        let now = now_epoch_ms();
+        let mut added = false;
+        for book_id in listing.keys() {
+            if !book_id.starts_with(WEB_BOOK_PREFIX) || local_map.contains_key(book_id) {
+                continue;
+            }
+            let book = web_site_book(book_id, now);
+            storage.upsert_book(&book)?;
+            local_map.insert(book_id.clone(), book);
+            added = true;
+            // Deliberately not counted in `books_added`: site books are
+            // invisible on every library surface, so reporting them would make
+            // the sync log claim "N books added" while the shelf stays empty.
+        }
+        if added {
+            active_books = local_map
+                .values()
+                .filter(|b| b.deleted_at.is_none())
+                .cloned()
+                .collect();
+        }
+    }
+
     if include_states
         && !active_books.is_empty()
         && (cfg.sync_progress
@@ -1684,10 +1725,18 @@ fn sync_with_options(
             || cfg.sync_vocabulary
             || !pending_state_resets.is_empty())
     {
+        // Reuse the listing the discovery pass already fetched instead of
+        // enumerating twice. This is only valid when the original per-book
+        // shortcut would have asked for a listing at all; on smaller shelves
+        // the state pass keeps using `RemoteStateHint::Unknown` exactly as
+        // before, so existing conditional-GET behaviour is untouched.
         let state_listing = if active_books.len() >= 2
             && (cfg.sync_progress || cfg.sync_notes || cfg.sync_bookmarks || cfg.sync_vocabulary)
         {
-            client.list_book_state_etags(&format!("{base}/books"))?
+            match web_listing.clone() {
+                Some(listing) => Some(listing),
+                None => client.list_book_state_etags(&format!("{base}/books"))?,
+            }
         } else {
             None
         };
@@ -1764,49 +1813,7 @@ fn sync_with_options(
                 out.result.failures.push(format!("{title}: {err}"));
             }
         }
-        // Enforce the cross-book "three sources per word" cap only after every
-        // book merged, then re-upload the books whose entries were trimmed so
-        // the deletions reach the remote in this same pass.
         if cfg.sync_vocabulary {
-            if let Ok(affected) = enforce_vocab_limits(storage) {
-                for book_id in affected {
-                    let Some(book) = active_books.iter().find(|b| b.book_id == book_id) else {
-                        continue;
-                    };
-                    let book_mutex = state_locks.map(|l| l.lock_for(&book.book_id));
-                    let _book_guard = book_mutex
-                        .as_ref()
-                        .map(|m| m.lock().unwrap_or_else(|e| e.into_inner()));
-                    let cached = load_book_state_cache(storage, &scope, &book.book_id);
-                    let mut local_out = SyncOutcome::default();
-                    let res = sync_state_cached(
-                        storage,
-                        cfg,
-                        client,
-                        &base,
-                        book,
-                        false,
-                        cached.as_ref(),
-                        RemoteStateHint::Unknown,
-                        &mut local_out,
-                    );
-                    if let Ok(ref new_entry) = res {
-                        persist_book_state_cache_update(
-                            storage,
-                            &scope,
-                            &book.book_id,
-                            cached.as_ref(),
-                            new_entry.as_ref(),
-                        );
-                    }
-                    out.result.states_uploaded += local_out.result.states_uploaded;
-                    if let Err(err) = res {
-                        out.result
-                            .failures
-                            .push(format!("{}: vocab trim {}", book.title, err));
-                    }
-                }
-            }
             if let Err(err) = sync_vocab_word_statuses(storage, client, &base) {
                 out.result.failures.push(format!("vocab_status: {err}"));
             }
@@ -2764,9 +2771,7 @@ fn finish_notes(
     notes_for_remote.extend(other_for_remote);
     notes_for_remote.sort_by(|a, b| a.note_id.cmp(&b.note_id));
 
-    // Vocabulary sources: LWW merge per book. Trimming to three sources is a
-    // cross-book rule and therefore happens after all books are synced (see
-    // `enforce_vocab_limits`), never here.
+    // Vocabulary sources: LWW merge per book.
     let vocab_for_remote = if cfg.sync_vocabulary {
         let local_vocab = storage.vocab_entries_for_book(&book.book_id, true)?;
         let (merged, local_changed, remote_changed) =
@@ -2827,6 +2832,112 @@ fn finish_notes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One combined case, mirroring `extension/test/parity.test.mjs`.
+    ///
+    /// The browser ports this merge, and the two must agree on every branch --
+    /// a divergence here would let one side quietly drop a word the other kept.
+    #[test]
+    fn merge_vocab_entries_matches_the_browser_port() {
+        fn entry(id: &str, updated_at: i64, sentence: &str, deleted_at: Option<i64>) -> VocabEntry {
+            VocabEntry {
+                entry_id: id.into(),
+                lemma: "word".into(),
+                word_form: "word".into(),
+                book_id: "web:x.com".into(),
+                section_index: 0,
+                locator: format!("web|https://x.com/a|{id}|T"),
+                sentence: sentence.into(),
+                created_at: updated_at,
+                updated_at,
+                deleted_at,
+            }
+        }
+
+        let local = vec![
+            entry("local-only", 10, "l", None),
+            entry("shared-newer-local", 50, "browser", None),
+            entry("shared-newer-remote", 20, "old", None),
+            entry("deleted-locally", 90, "gone", Some(90)),
+            entry("shared-equal", 70, "same", None),
+        ];
+        let remote = vec![
+            entry("remote-only", 30, "r", None),
+            entry("shared-newer-local", 40, "app", None),
+            entry("shared-newer-remote", 60, "new", None),
+            entry("deleted-locally", 80, "resurrect-me", None),
+            entry("shared-equal", 70, "same", None),
+        ];
+
+        let (merged, local_changed, remote_changed) = merge_vocab_entries(&local, &remote);
+        let by_id: HashMap<&str, &VocabEntry> =
+            merged.iter().map(|e| (e.entry_id.as_str(), e)).collect();
+
+        // Union by entry_id.
+        assert_eq!(merged.len(), 6);
+        assert!(by_id.contains_key("local-only"));
+        assert!(by_id.contains_key("remote-only"));
+
+        // Newer side wins, in both directions.
+        assert_eq!(by_id["shared-newer-local"].sentence, "browser");
+        assert_eq!(by_id["shared-newer-remote"].sentence, "new");
+
+        // Equal timestamps keep the local copy.
+        assert_eq!(by_id["shared-equal"].sentence, "same");
+
+        // A tombstone is not resurrected.
+        assert_eq!(by_id["deleted-locally"].deleted_at, Some(90));
+
+        assert!(local_changed);
+        assert!(remote_changed);
+
+        // Sorted by entry_id so repeated merges are byte-identical.
+        let ids: Vec<&str> = merged.iter().map(|e| e.entry_id.as_str()).collect();
+        let mut sorted = ids.clone();
+        sorted.sort_unstable();
+        assert_eq!(ids, sorted);
+    }
+
+    /// Mastery merge, same fixture as `parity.test.mjs`.
+    #[test]
+    fn merge_vocab_word_statuses_matches_the_browser_port() {
+        fn status(lemma: &str, mastered_at: Option<i64>, updated_at: i64) -> VocabWordStatus {
+            VocabWordStatus {
+                lemma: lemma.into(),
+                mastered_at,
+                updated_at,
+            }
+        }
+
+        let local = vec![
+            status("equal-remote-mastered", None, 100),
+            status("equal-local-mastered", Some(100), 100),
+            status("equal-both-null", None, 100),
+            status("newer-local", None, 200),
+            status("newer-remote", Some(50), 300),
+        ];
+        let remote = vec![
+            status("equal-remote-mastered", Some(100), 100),
+            status("equal-local-mastered", None, 100),
+            status("equal-both-null", None, 100),
+            status("newer-local", Some(10), 150),
+            status("newer-remote", None, 400),
+        ];
+
+        let (merged, _local_changed, _remote_changed) = merge_vocab_word_statuses(&local, &remote);
+        let by_lemma: HashMap<&str, Option<i64>> = merged
+            .iter()
+            .map(|w| (w.lemma.as_str(), w.mastered_at))
+            .collect();
+
+        // Equal timestamps: mastered beats learning.
+        assert_eq!(by_lemma["equal-remote-mastered"], Some(100));
+        assert_eq!(by_lemma["equal-local-mastered"], Some(100));
+        assert_eq!(by_lemma["equal-both-null"], None);
+        // Newer timestamp wins, including an un-master.
+        assert_eq!(by_lemma["newer-local"], None);
+        assert_eq!(by_lemma["newer-remote"], None);
+    }
     use reader_model::HighlightStyle;
     use std::io::{Read, Write};
     use std::net::TcpListener;
@@ -2874,6 +2985,49 @@ mod tests {
             status_updated_at: 0,
             deleted_at: None,
         }
+    }
+
+    #[test]
+    fn deleted_vocab_entry_tombstone_syncs_to_another_device() {
+        let (url, _log) = start_state_mock_server(RemoteState::default(), true);
+        let cfg = sample_cfg(&url);
+        let book_id = "web:wikipedia.org";
+
+        let storage_a = Storage::open_in_memory().unwrap();
+        storage_a
+            .upsert_book(&reader_model::web_site_book(book_id, 10))
+            .unwrap();
+        let e = VocabEntry {
+            entry_id: "e1".into(),
+            lemma: "the".into(),
+            word_form: "the".into(),
+            book_id: book_id.into(),
+            section_index: 0,
+            locator: "web|https://en.wikipedia.org/a|p1|Title".into(),
+            sentence: "the".into(),
+            created_at: 100,
+            updated_at: 100,
+            deleted_at: None,
+        };
+        storage_a.vocab_upsert_entry(&e).unwrap();
+        sync_book_state(&storage_a, &cfg, book_id).unwrap();
+
+        let storage_b = Storage::open_in_memory().unwrap();
+        storage_b
+            .upsert_book(&reader_model::web_site_book(book_id, 20))
+            .unwrap();
+        sync_book_state(&storage_b, &cfg, book_id).unwrap();
+        assert_eq!(storage_b.vocab_entries_for_lemma("the").unwrap().len(), 1);
+
+        assert!(storage_b.vocab_remove_entry("e1", 200).unwrap());
+        let up = sync_book_state(&storage_b, &cfg, book_id).unwrap();
+        assert_eq!(up.result.states_uploaded, 1);
+
+        sync_book_state(&storage_a, &cfg, book_id).unwrap();
+        assert!(storage_a.vocab_entries_for_lemma("the").unwrap().is_empty());
+        let all = storage_a.vocab_entries_for_book(book_id, true).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].deleted_at, Some(200));
     }
 
     #[test]

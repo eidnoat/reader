@@ -46,3 +46,7 @@ crates/reader-dict/assets/dict.sqlite
 crates/reader-dict/assets/dict.sqlite.json
 crates/reader-dict/assets/dict.version
 .cache/dict/
+
+# Generated dictionary index for the Chrome extension (build with
+# extension/scripts/build-dict-index.py)
+extension/src/dict-data.js

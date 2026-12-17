@@ -326,7 +326,11 @@ class ReflowWebController {
     fun applyVocabMarks(lexiconJson: String) {
         // Remembered so every slot (each its own WebView) receives it as it
         // becomes ready, not just the currently active one.
-        pagerRef?.get()?.setVocabLexicon(lexiconJson)
+        val pager = pagerRef?.get()
+        if (pager != null) {
+            pager.setVocabLexicon(lexiconJson)
+            return
+        }
         val wv = webViewRef?.get() ?: return
         applyVocabMarksOn(wv, lexiconJson)
     }
@@ -461,6 +465,7 @@ class NativeJsCallbacks(
     private val onBootReadyCallback: (Int) -> Unit = {},
     private val onFirstPaintReadyCallback: () -> Unit = {},
     private val onVocabTapCallback: (String) -> Unit = {},
+    private val onPageHintCallback: (Int, Int) -> Unit = { _, _ -> },
 ) {
     constructor(
         mainHandler: Handler,
@@ -481,6 +486,7 @@ class NativeJsCallbacks(
         onBootReadyCallback: (Int) -> Unit = {},
         onFirstPaintReadyCallback: () -> Unit = {},
         onVocabTapCallback: (String) -> Unit = {},
+        onPageHintCallback: (Int, Int) -> Unit = { _, _ -> },
     ) : this(
         dispatch = { block -> mainHandler.post(block) },
         onReadyCallback = onReadyCallback,
@@ -500,6 +506,7 @@ class NativeJsCallbacks(
         onBootReadyCallback = onBootReadyCallback,
         onFirstPaintReadyCallback = onFirstPaintReadyCallback,
         onVocabTapCallback = onVocabTapCallback,
+        onPageHintCallback = onPageHintCallback,
     )
 
     @JavascriptInterface
@@ -530,6 +537,11 @@ class NativeJsCallbacks(
     @JavascriptInterface
     fun onFirstPaintReady() {
         dispatch { onFirstPaintReadyCallback() }
+    }
+
+    @JavascriptInterface
+    fun onPageHint(pageCur: Int, pageTotal: Int) {
+        dispatch { onPageHintCallback(pageCur, pageTotal) }
     }
 
     @JavascriptInterface
@@ -1269,7 +1281,10 @@ private class ReaderWebView(context: Context) : WebView(context) {
 }
 
 private val PAGE_TURN_EASING = TimeInterpolator { t ->
-    (1.0 - (1.0 - t.toDouble()).pow(3.5)).toFloat()
+    // Ease-out quad: gentler first frame than the old 3.5-power curve, so the
+    // WebView does not jump/rasterize most of a page in a single frame.
+    val remain = 1.0 - t.toDouble()
+    (1.0 - remain * remain).toFloat()
 }
 
 private class WebViewSlot(val webView: ReaderWebView) {
@@ -1279,6 +1294,9 @@ private class WebViewSlot(val webView: ReaderWebView) {
     var isPainted: Boolean = false
     var pageCur: Int = 1
     var pageTotal: Int = 1
+    // Logical page hint updated before animations finish so boundary interception never uses stale pageCur.
+    var hintPageCur: Int = 1
+    var hintPageTotal: Int = 1
     var fraction: Double = 0.0
     var locator: String = "char:0"
     var initialAnchor: String = "char:0"
@@ -1373,12 +1391,14 @@ internal class ReflowPagerContainer(
     private var prevSlot: WebViewSlot? = null
     private var activeSlot: WebViewSlot
     private var nextSlot: WebViewSlot? = null
+    private var spareSlot: WebViewSlot? = null
     private var measurerWebView: WebView? = null
     private var lastActivePageCur: Int = 1
     private var activePageMovingBackward: Boolean = false
     private var measurerLoaded: Boolean = false
     private var measurerReady: Boolean = false
     private var activePaginationLayoutKey: String = ""
+    private var lastCheckedPaginationKeySig: String = ""
     private var paginationJobCounter: Int = 0
     private var bootSeqCounter: Int = 0
     private var pendingMeasureRunnable: Runnable? = null
@@ -1460,21 +1480,68 @@ internal class ReflowPagerContainer(
         } else {
             prevSlot?.let { return it }
         }
-        val slot = createSlot()
-        slot.webView.translationX = 0f
-        slot.webView.alpha = 0f
-        slot.webView.visibility = View.INVISIBLE
+        val slot = spareSlot?.also { spareSlot = null } ?: createSlot().also { created ->
+            val activeIdx = indexOfChild(activeSlot.webView).coerceAtLeast(0)
+            addView(created.webView, activeIdx)
+        }
+        val w = width.toFloat()
+        if (w > 0f) {
+            slot.webView.translationX = if (dir > 0) w else -w
+            slot.webView.alpha = 1f
+        } else {
+            slot.webView.translationX = 0f
+            slot.webView.alpha = 0f
+        }
+        slot.webView.visibility = View.VISIBLE
         slot.webView.isFocusable = false
         slot.webView.isFocusableInTouchMode = false
         slot.webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        val activeIdx = indexOfChild(activeSlot.webView).coerceAtLeast(0)
-        addView(slot.webView, activeIdx)
+        if (indexOfChild(activeSlot.webView) != childCount - 1) {
+            bringChildToFront(activeSlot.webView)
+        }
         if (dir > 0) {
             nextSlot = slot
         } else {
             prevSlot = slot
         }
         return slot
+    }
+
+    private fun parkSlotInPool(slot: WebViewSlot?) {
+        slot ?: return
+        if (destroyed || spareSlot != null) {
+            destroySlot(slot)
+            return
+        }
+        slot.sectionIndex = -1
+        slot.loadedUrl = ""
+        slot.isReady = false
+        slot.isPainted = false
+        slot.pageCur = 1
+        slot.pageTotal = 1
+        slot.hintPageCur = 1
+        slot.hintPageTotal = 1
+        slot.fraction = 0.0
+        slot.locator = "char:0"
+        slot.initialAnchor = "char:0"
+        slot.appliedConfig = ""
+        slot.appliedNotesJson = ""
+        slot.appliedVocabLexicon = ""
+        slot.lastBaseConfigJson = ""
+        slot.lastTotalSections = -1
+        slot.lastNotesRef = null
+        slot.bootId = 0
+        slot.webView.apply {
+            stopLoading()
+            loadUrl("about:blank")
+            translationX = 0f
+            alpha = 0f
+            visibility = View.VISIBLE
+            isFocusable = false
+            isFocusableInTouchMode = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
+        spareSlot = slot
     }
 
     private fun destroySlot(slot: WebViewSlot?) {
@@ -1555,7 +1622,7 @@ internal class ReflowPagerContainer(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
-            setBackgroundColor(parseAndroidHexColor(bgHex, 0xFFF6EFE1.toInt()))
+            setBackgroundColor(parseAndroidHexColor(bgHex, 0xFFF6EFE1.toInt()) or 0xFF000000.toInt())
             isVerticalScrollBarEnabled = false
             isHorizontalScrollBarEnabled = false
             bridgeReadyProvider = { !destroyed && slot === activeSlot && slot.isReady }
@@ -1574,6 +1641,7 @@ internal class ReflowPagerContainer(
                 displayZoomControls = false
                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                 textZoom = 100
+                offscreenPreRaster = true
             }
             val bridgeObj = NativeJsCallbacks(
                 mainHandler = mainHandler,
@@ -1625,6 +1693,13 @@ internal class ReflowPagerContainer(
                 },
                 onFirstPaintReadyCallback = {
                     handleSlotFirstPaintReady(slot)
+                },
+                onPageHintCallback = { cur, tot ->
+                    if (!destroyed && slot.loadedUrl.isNotEmpty() && slot.sectionIndex >= 0) {
+                        val safeTotal = tot.coerceAtLeast(1)
+                        slot.hintPageTotal = safeTotal
+                        slot.hintPageCur = cur.coerceIn(1, safeTotal)
+                    }
                 },
             )
             addJavascriptInterface(bridgeObj, "AndroidReaderBridge")
@@ -1829,6 +1904,8 @@ internal class ReflowPagerContainer(
         val layoutChanged = slot.pageCur != safeCur || slot.pageTotal != safeTotal
         slot.pageCur = safeCur
         slot.pageTotal = safeTotal
+        slot.hintPageCur = safeCur
+        slot.hintPageTotal = safeTotal
         slot.fraction = fraction
         slot.locator = locator.ifBlank { "char:0" }
         if (slot === activeSlot) {
@@ -1865,9 +1942,9 @@ internal class ReflowPagerContainer(
             finishTransitionImmediately()
         }
         val atBoundary = if (dir > 0) {
-            activeSlot.pageCur >= activeSlot.pageTotal
+            activeSlot.hintPageCur >= activeSlot.hintPageTotal
         } else {
-            activeSlot.pageCur <= 1
+            activeSlot.hintPageCur <= 1
         }
         if (!atBoundary) return false
         val targetSec = activeSlot.sectionIndex + dir
@@ -1958,9 +2035,10 @@ internal class ReflowPagerContainer(
         this.onSelectionMenuDismissed = onSelectionMenuDismissed
 
         if (bgChanged) {
-            val solidBg = parseAndroidHexColor(bgHex, 0xFFF6EFE1.toInt())
+            val solidBg = parseAndroidHexColor(bgHex, 0xFFF6EFE1.toInt()) or 0xFF000000.toInt()
             setBackgroundColor(solidBg)
             allSlots().forEach { it.webView.setBackgroundColor(solidBg) }
+            spareSlot?.webView?.setBackgroundColor(solidBg)
         }
 
         val targetUrl = buildChapterUrl(
@@ -2064,6 +2142,8 @@ internal class ReflowPagerContainer(
             prevSlot = null
             destroySlot(nextSlot)
             nextSlot = null
+            destroySlot(spareSlot)
+            spareSlot = null
         } else if (activeSlot.isReady && (!wasPaginated || activeSectionChanged)) {
             scheduleAdjacentPreload()
         }
@@ -2075,6 +2155,9 @@ internal class ReflowPagerContainer(
         if (destroyed || width <= 0 || height <= 0 || totalSections <= 1) return
         val viewportW = (width / density).toInt().coerceAtLeast(300)
         val viewportH = (height / density).toInt().coerceAtLeast(200)
+        val keySig = "$contentRevision|$chineseConversion|$viewportW|$viewportH|$totalSections|${activeSlot.isPainted}|$configJson"
+        if (keySig == lastCheckedPaginationKeySig && activePaginationLayoutKey.isNotEmpty()) return
+        lastCheckedPaginationKeySig = keySig
         val layoutKey = computePaginationLayoutKey(
             bookId = bookId,
             contentRevision = contentRevision,
@@ -2183,6 +2266,8 @@ internal class ReflowPagerContainer(
         slot.isPainted = false
         slot.pageCur = 1
         slot.pageTotal = 1
+        slot.hintPageCur = 1
+        slot.hintPageTotal = 1
         slot.fraction = 0.0
         slot.locator = if (slot.initialAnchor == "__LAST__") "__LAST__" else "char:0"
         slot.appliedConfig = ""
@@ -2262,9 +2347,9 @@ internal class ReflowPagerContainer(
     private fun ensureAdjacentPreloaded() {
         if (destroyed || isDraggingBoundary || transitionAnimator != null || activeSlot.sectionIndex < 0) return
         if (!isHorizontalPaginated || totalSections <= 1) {
-            destroySlot(prevSlot)
+            parkSlotInPool(prevSlot)
             prevSlot = null
-            destroySlot(nextSlot)
+            parkSlotInPool(nextSlot)
             nextSlot = null
             return
         }
@@ -2291,7 +2376,7 @@ internal class ReflowPagerContainer(
                 loadSlot(ns, nextSec, nextUrl, isActive = false)
             }
         } else {
-            destroySlot(nextSlot)
+            parkSlotInPool(nextSlot)
             nextSlot = null
         }
 
@@ -2320,25 +2405,44 @@ internal class ReflowPagerContainer(
                 loadSlot(ps, prevSec, prevUrl, isActive = false)
             }
         } else {
-            destroySlot(prevSlot)
+            parkSlotInPool(prevSlot)
             prevSlot = null
         }
     }
 
     private fun setIdleLayout() {
         currentTransitionTx = 0f
+        val w = width.toFloat()
         prevSlot?.webView?.apply {
-            translationX = 0f
-            alpha = 0f
-            visibility = View.INVISIBLE
+            if (w > 0f) {
+                translationX = -w
+                alpha = 1f
+            } else {
+                translationX = 0f
+                alpha = 0f
+            }
+            visibility = View.VISIBLE
             isFocusable = false
             isFocusableInTouchMode = false
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         }
         nextSlot?.webView?.apply {
+            if (w > 0f) {
+                translationX = w
+                alpha = 1f
+            } else {
+                translationX = 0f
+                alpha = 0f
+            }
+            visibility = View.VISIBLE
+            isFocusable = false
+            isFocusableInTouchMode = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
+        spareSlot?.webView?.apply {
             translationX = 0f
             alpha = 0f
-            visibility = View.INVISIBLE
+            visibility = View.VISIBLE
             isFocusable = false
             isFocusableInTouchMode = false
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -2352,7 +2456,9 @@ internal class ReflowPagerContainer(
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         }
 
-        bringChildToFront(activeSlot.webView)
+        if (indexOfChild(activeSlot.webView) != childCount - 1) {
+            bringChildToFront(activeSlot.webView)
+        }
     }
 
     private fun prepareTransitionStack(dir: Int) {
@@ -2374,15 +2480,16 @@ internal class ReflowPagerContainer(
         }
         val w = width.toFloat().coerceAtLeast(1f)
         other?.webView?.apply {
-            translationX = 0f
+            translationX = if (dir > 0) -w else w
             alpha = 0f
-            visibility = View.INVISIBLE
+            visibility = View.VISIBLE
         }
         adj.webView.translationX = (if (dir > 0) w else -w) + currentTransitionTx
         adj.webView.alpha = 1f
         adj.webView.visibility = View.VISIBLE
-        bringChildToFront(adj.webView)
-        bringChildToFront(activeSlot.webView)
+        if (indexOfChild(activeSlot.webView) != childCount - 1) {
+            bringChildToFront(activeSlot.webView)
+        }
     }
 
     private fun updateTransitionTranslations(dir: Int, tx: Float) {
@@ -2509,10 +2616,12 @@ internal class ReflowPagerContainer(
             prevSlot = oldActive
             activeSlot = oldNext
             nextSlot = null
-            destroySlot(stalePrev)
+            parkSlotInPool(stalePrev)
 
             oldActive.initialAnchor = "__LAST__"
             oldActive.pageCur = oldActive.pageTotal
+            oldActive.hintPageCur = oldActive.pageTotal
+            oldActive.hintPageTotal = oldActive.pageTotal
             oldActive.fraction = if (oldActive.pageTotal <= 1) 0.0 else 1.0
             if (oldActive.isReady) {
                 controller.evalOn(
@@ -2529,10 +2638,12 @@ internal class ReflowPagerContainer(
             nextSlot = oldActive
             activeSlot = oldPrev
             prevSlot = null
-            destroySlot(staleNext)
+            parkSlotInPool(staleNext)
 
             oldActive.initialAnchor = "char:0"
             oldActive.pageCur = 1
+            oldActive.hintPageCur = 1
+            oldActive.hintPageTotal = oldActive.pageTotal
             oldActive.fraction = 0.0
             if (oldActive.isReady) {
                 controller.evalOn(
@@ -2541,6 +2652,8 @@ internal class ReflowPagerContainer(
                 )
             }
         }
+        activeSlot.hintPageCur = activeSlot.pageCur
+        activeSlot.hintPageTotal = activeSlot.pageTotal
         lastActivePageCur = activeSlot.pageCur
         activePageMovingBackward = dir < 0
 
@@ -2571,7 +2684,7 @@ internal class ReflowPagerContainer(
             promoted.locator,
         )
         if (promoted.isReady) {
-            scheduleAdjacentPreload()
+            scheduleAdjacentPreload(delayMs = 80L)
         }
     }
 
@@ -2603,6 +2716,8 @@ internal class ReflowPagerContainer(
             } else if (isDraggingBoundary) {
                 isDraggingBoundary = false
                 pointerDown = false
+                setIdleLayout()
+            } else {
                 setIdleLayout()
             }
             val deferred = pendingInitialLoad
@@ -2681,9 +2796,9 @@ internal class ReflowPagerContainer(
 
                 val dir = if (dx < 0f) 1 else -1
                 val atBoundary = if (dir > 0) {
-                    activeSlot.pageCur >= activeSlot.pageTotal
+                    activeSlot.hintPageCur >= activeSlot.hintPageTotal
                 } else {
-                    activeSlot.pageCur <= 1
+                    activeSlot.hintPageCur <= 1
                 }
                 val hasAdjacent = if (dir > 0) {
                     activeSlot.sectionIndex + 1 < totalSections
@@ -2732,7 +2847,8 @@ internal class ReflowPagerContainer(
             val canCrossDesired = if (desiredDir > 0) canCrossNext else canCrossPrev
             if (desiredDir != dragDir && canCrossDesired) {
                 val oldAdj = if (dragDir > 0) nextSlot else prevSlot
-                oldAdj?.webView?.translationX = 0f
+                oldAdj?.webView?.alpha = 0f
+                oldAdj?.webView?.translationX = if (dragDir > 0) w else -w
                 dragDir = desiredDir
                 prepareTransitionStack(dragDir)
             }
@@ -2843,8 +2959,10 @@ internal class ReflowPagerContainer(
         controller.detach()
         teardownMeasurerWebView()
         allSlots().forEach { destroySlot(it) }
+        destroySlot(spareSlot)
         prevSlot = null
         nextSlot = null
+        spareSlot = null
     }
 }
 

@@ -329,22 +329,17 @@ impl Storage {
         Ok(())
     }
 
-    /// Historically trimmed a lemma down to 3 live sources. Sources are now
-    /// unlimited per lemma, so this is kept as a no-op for sync callers.
-    pub fn vocab_enforce_lemma_limit(
-        &self,
-        _lemma: &str,
-        _now: i64,
-    ) -> ReaderResult<Vec<(String, String)>> {
-        Ok(Vec::new())
-    }
-
-    /// All lemmas that currently have at least one live source.
-    pub fn vocab_lemmas(&self) -> ReaderResult<Vec<String>> {
+    /// Distinct `book_id`s of web-site sources present in `vocab_entries`.
+    ///
+    /// Used by the fallback that re-creates missing site-book rows. The normal
+    /// discovery path is the remote `books/` listing in `reader-sync`.
+    pub fn vocab_distinct_web_book_ids(&self) -> ReaderResult<Vec<String>> {
         let conn = self.lock()?;
         let mut stmt = conn
             .prepare(
-                "SELECT DISTINCT lemma FROM vocab_entries WHERE deleted_at IS NULL ORDER BY lemma",
+                "SELECT DISTINCT book_id FROM vocab_entries
+                  WHERE deleted_at IS NULL AND book_id LIKE 'web:%'
+                  ORDER BY book_id",
             )
             .map_err(|e| ReaderError::Storage(e.to_string()))?;
         let rows = stmt
@@ -376,6 +371,7 @@ fn map_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<VocabEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::LibraryQuery;
 
     fn book(id: &str) -> reader_model::Book {
         reader_model::Book {
@@ -409,6 +405,96 @@ mod tests {
             db.upsert_book(&book(id)).unwrap();
         }
         db
+    }
+
+    #[test]
+    fn web_site_books_are_hidden_from_every_library_surface() {
+        let db = Storage::open_in_memory().unwrap();
+        db.upsert_book(&book("bk1")).unwrap();
+        let mut normal = book("bk2");
+        normal.group_name = Some("Shelf".to_string());
+        db.upsert_book(&normal).unwrap();
+        db.upsert_book(&reader_model::web_site_book("web:medium.com", 5))
+            .unwrap();
+        // A site book whose reserved group was lost must still be hidden by
+        // its book_id prefix (the model's backstop).
+        let mut leaked = reader_model::web_site_book("web:leak.io", 6);
+        leaked.group_name = None;
+        db.upsert_book(&leaked).unwrap();
+
+        // Library list: excluded by default, visible only when opted in.
+        let default_ids: Vec<String> = db
+            .list_books(&LibraryQuery::default())
+            .unwrap()
+            .into_iter()
+            .map(|b| b.book_id)
+            .collect();
+        assert_eq!(default_ids.len(), 2);
+        assert!(!default_ids.contains(&"web:medium.com".to_string()));
+        assert!(!default_ids.contains(&"web:leak.io".to_string()));
+
+        let all_ids: Vec<String> = db
+            .list_books(&LibraryQuery {
+                include_web_sites: true,
+                ..Default::default()
+            })
+            .unwrap()
+            .into_iter()
+            .map(|b| b.book_id)
+            .collect();
+        assert_eq!(all_ids.len(), 4);
+        assert!(all_ids.contains(&"web:medium.com".to_string()));
+        assert!(all_ids.contains(&"web:leak.io".to_string()));
+
+        // Shelf picker: the reserved group must not become a filter option.
+        let groups = db.list_groups().unwrap();
+        assert_eq!(groups, vec!["Shelf".to_string()]);
+
+        // Sidebar count: site books do not inflate the library size.
+        assert_eq!(db.count_active_books().unwrap(), 2);
+    }
+
+    #[test]
+    fn distinct_web_book_ids_ignore_deleted_and_regular_books() {
+        let db = storage_with_books(&["bk1"]);
+        // Site books must exist before sources can reference them (FK).
+        for site in ["web:medium.com", "web:other.org"] {
+            db.upsert_book(&reader_model::web_site_book(site, 1))
+                .unwrap();
+        }
+        add(&db, "e1", "run", "bk1", "range:0:3", 1);
+        add(
+            &db,
+            "e2",
+            "run",
+            "web:medium.com",
+            "web|https://m/x|p1|T",
+            2,
+        );
+        add(&db, "e3", "run", "web:other.org", "web|https://o/y|p2|T", 3);
+        add(
+            &db,
+            "e4",
+            "ran",
+            "web:medium.com",
+            "web|https://m/z|p3|T",
+            4,
+        );
+
+        let ids = db.vocab_distinct_web_book_ids().unwrap();
+        assert_eq!(
+            ids,
+            vec!["web:medium.com".to_string(), "web:other.org".to_string()]
+        );
+
+        // Soft-deleting the only other.org source drops it from the set.
+        let other = db.vocab_entries_for_lemma("run").unwrap();
+        let entry = other.iter().find(|e| e.book_id == "web:other.org").unwrap();
+        db.vocab_remove_entry(&entry.entry_id, 9).unwrap();
+        assert_eq!(
+            db.vocab_distinct_web_book_ids().unwrap(),
+            vec!["web:medium.com".to_string()]
+        );
     }
 
     fn add(
@@ -503,7 +589,6 @@ mod tests {
         assert_eq!(db.vocab_list_words().unwrap().len(), 1);
         db.vocab_remove_entry("e1", 20).unwrap();
         assert!(db.vocab_list_words().unwrap().is_empty());
-        assert!(db.vocab_lemmas().unwrap().is_empty());
     }
 
     #[test]
@@ -516,7 +601,7 @@ mod tests {
     }
 
     #[test]
-    fn enforcing_limit_keeps_all_entries_when_unlimited() {
+    fn multiple_sources_per_lemma_are_unlimited() {
         let db = storage_with_books(&["b1", "b2", "b3", "b4", "b5"]);
         for (i, book_id) in ["b1", "b2", "b3", "b4"].iter().enumerate() {
             let now = 10 + i as i64;
@@ -535,10 +620,6 @@ mod tests {
             .unwrap();
         }
         assert_eq!(db.vocab_count_for_lemma("run").unwrap(), 4);
-
-        let trimmed = db.vocab_enforce_lemma_limit("run", 100).unwrap();
-        assert!(trimmed.is_empty());
-        assert_eq!(db.vocab_count_for_lemma("run").unwrap(), 4);
     }
 
     #[test]
@@ -556,8 +637,8 @@ mod tests {
     #[test]
     fn repeated_forms_resolve_to_the_same_lemma_slot() {
         let db = storage_with_books(&["b1", "b2"]);
-        // `running` and `ran` were both normalized to `run` by the core layer,
-        // so they share the three-source budget.
+        // `running` and `ran` are both normalized to `run` by the core layer,
+        // so they share the lemma identity.
         add(&db, "e1", "run", "b1", "range:1:4", 10);
         add(&db, "e2", "run", "b2", "range:1:4", 11);
         assert_eq!(db.vocab_count_for_lemma("run").unwrap(), 2);

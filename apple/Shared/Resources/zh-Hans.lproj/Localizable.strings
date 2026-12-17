@@ -37,9 +37,11 @@
 "vocab_search_placeholder" = "搜索";
 "vocab_search_empty" = "没有匹配的单词";
 "vocab_pos_other" = "其他";
-"vocab_sort_recent_long" = "按收藏时间";
-"vocab_sort_alpha_long" = "按字典序 (A–Z)";
-"sync_vocabulary_label" = "同步单词本";
+"vocab_sort_recent_long" = "时间";
+"vocab_sort_alpha_long" = "A–Z";
+// Tooltips need the full wording; the menu labels are deliberately short.
+"vocab_sort_recent_tip" = "按收藏时间排序";
+"vocab_sort_alpha_tip" = "按字母顺序排序 (A–Z)";
 "cloud_sync_title" = "云同步";
 "default_reading_settings_title" = "默认阅读排版";
 "action_back" = "返回";
@@ -317,6 +319,14 @@
 "sync_backend_title" = "云同步后端";
 "sync_active_backend_fmt" = "当前生效：%1$@";
 "sync_inactive_backend_fmt" = "已关闭（%1$@）";
+"sync_status_off" = "已关闭";
+"sync_disable_confirm_title" = "关闭云同步？";
+"sync_disable_confirm_body" = "将删除本设备保存的云同步配置和凭据（Endpoint、Bucket、Access Key、Secret Key 等）。重新开启时需要完整重新输入这些信息。本地书籍和单词本不会被删除，远端存储中已有的文件也不会被删除，其他设备不受影响。";
+"sync_disable_confirm_action" = "关闭并删除";
+"sync_disabled" = "云同步已关闭，已删除保存的配置。";
+"sync_label_turn_off" = "关闭";
+"sync_saved_sync_failed_fmt" = "已保存，但同步失败：%1$@";
+"settings_cloud_sync_off" = "云同步未开启";
 "sync_enable_cloud" = "启用云同步";
 "sync_enable_webdav" = "启用 WebDAV 云同步";
 "sync_server_url_label" = "服务器地址 (https://host/dav)";

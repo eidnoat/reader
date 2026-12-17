@@ -96,6 +96,7 @@ fun SettingsScreen(
     onOpenCloudSync: () -> Unit,
     onOpenDefaultReadingLayout: () -> Unit,
     onOpenTranslation: () -> Unit,
+    refreshKey: Int = 0,
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -134,7 +135,7 @@ fun SettingsScreen(
         snapshot = fresh
     }
 
-    LaunchedEffect(isTablet) { reload() }
+    LaunchedEffect(isTablet, refreshKey) { reload() }
 
     Column(
         modifier = modifier
@@ -212,27 +213,18 @@ fun SettingsScreen(
                 val wd = webdav
                 val isS3 = wd?.backend == "s3"
                 val providerName = stringResource(if (isS3) R.string.sync_provider_s3 else R.string.sync_provider_webdav)
-                val hasTarget = wd != null && if (isS3) {
-                    wd.s3Endpoint.isNotBlank()
-                } else {
-                    wd.serverUrl.isNotBlank()
-                }
+                val active = wd != null && wd.enabled &&
+                    com.eidnoat.reader.ui.webdav.WebDavActions.isSyncConfigured(wd)
                 Text(
-                    text = when {
-                        wd != null && wd.enabled && hasTarget ->
-                            stringResource(
-                                R.string.settings_cloud_sync_enabled_fmt,
-                                providerName,
-                                com.eidnoat.reader.ui.webdav.WebDavActions.syncTargetLabel(wd),
-                                wd.rootPath,
-                            )
-                        wd != null && hasTarget ->
-                            stringResource(
-                                R.string.settings_cloud_sync_saved_fmt,
-                                providerName,
-                                com.eidnoat.reader.ui.webdav.WebDavActions.syncTargetLabel(wd),
-                            )
-                        else -> stringResource(R.string.settings_cloud_sync_unconfigured)
+                    text = if (active && wd != null) {
+                        stringResource(
+                            R.string.settings_cloud_sync_enabled_fmt,
+                            providerName,
+                            com.eidnoat.reader.ui.webdav.WebDavActions.syncTargetLabel(wd),
+                            wd.rootPath,
+                        )
+                    } else {
+                        stringResource(R.string.settings_cloud_sync_off)
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

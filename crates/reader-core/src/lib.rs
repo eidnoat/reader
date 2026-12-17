@@ -1648,7 +1648,6 @@ impl AppCore {
         // PDF selections arrive with surrounding whitespace, so resolve the
         // single word rather than requiring an already-clean token.
         let (lemma, _) = vocab.resolve_single_word(selected_text)?;
-        let count = self.storage.vocab_count_for_lemma(&lemma).ok()?;
         let already = self
             .storage
             .vocab_entries_for_book(book_id, false)
@@ -1659,7 +1658,7 @@ impl AppCore {
             })
             .unwrap_or(false);
         let _ = section_index;
-        vocab.inspect(selected_text, count, already)
+        vocab.inspect(selected_text, already)
     }
 
     /// Collects one source.
@@ -1716,6 +1715,10 @@ impl AppCore {
             now,
         )? {
             VocabAddOutcome::Inserted(entry) => {
+                // Keep site-book rows in sync with the sources that reference
+                // them. The normal discovery path is the remote `books/`
+                // listing; this covers rows that went missing locally.
+                let _ = self.ensure_web_site_books(now);
                 self.bump_vocab_version();
                 Ok(entry)
             }
@@ -1813,9 +1816,16 @@ impl AppCore {
             let (book_title, book_available, section_title) =
                 match self.storage.get_book(&entry.book_id)? {
                     Some(book) => {
-                        let title = self
-                            .section_title_for(&book, entry.section_index)
-                            .unwrap_or_default();
+                        let title = if reader_model::is_web_site_book(&book) {
+                            // Browser sources carry the page title in their
+                            // locator. Site books have no TOC, so the reader's
+                            // section resolver would report the same "第 1 节"
+                            // for every source.
+                            reader_model::web_source_title(&entry.locator)
+                        } else {
+                            self.section_title_for(&book, entry.section_index)
+                                .unwrap_or_default()
+                        };
                         (book.title, book.deleted_at.is_none(), title)
                     }
                     None => (String::new(), false, String::new()),
@@ -1828,6 +1838,28 @@ impl AppCore {
             });
         }
         Ok(out)
+    }
+
+    /// Fallback that materializes `books` rows for browser sources whose site
+    /// book is missing locally.
+    ///
+    /// The normal discovery path is the remote `books/` listing performed by
+    /// `reader_sync::sync_all`, which runs before any `vocab_entries` write
+    /// because `book_id` is a foreign key. This only repairs rows that went
+    /// missing out of band (for example a partially restored database).
+    ///
+    /// Idempotent and O(distinct sites): returns 0 when nothing was missing.
+    pub fn ensure_web_site_books(&self, now: i64) -> ReaderResult<usize> {
+        let mut created = 0;
+        for book_id in self.storage.vocab_distinct_web_book_ids()? {
+            if self.storage.get_book(&book_id)?.is_some() {
+                continue;
+            }
+            self.storage
+                .upsert_book(&reader_model::web_site_book(&book_id, now))?;
+            created += 1;
+        }
+        Ok(created)
     }
 
     /// Dictionary entry for a lemma, or `None` when absent/unavailable.
@@ -1899,26 +1931,6 @@ impl AppCore {
                 rects: m.rects,
             })
             .collect())
-    }
-
-    /// Trims every lemma back to the three-source cap and returns the ids that
-    /// were removed, so the caller can re-upload the owning books.
-    pub fn vocab_enforce_limits(&self) -> ReaderResult<Vec<String>> {
-        let lemmas = self.storage.vocab_lemmas()?;
-        let now = now_epoch_ms();
-        let mut trimmed = Vec::new();
-        for lemma in lemmas {
-            trimmed.extend(
-                self.storage
-                    .vocab_enforce_lemma_limit(&lemma, now)?
-                    .into_iter()
-                    .map(|(entry_id, _)| entry_id),
-            );
-        }
-        if !trimmed.is_empty() {
-            self.bump_vocab_version();
-        }
-        Ok(trimmed)
     }
 
     pub fn list_notes(&self, book_id: &str) -> ReaderResult<Vec<BookNote>> {
@@ -2038,10 +2050,26 @@ impl AppCore {
         cfg.sync_bookmarks = true;
         cfg.sync_notes = true;
         cfg.sync_shelf = true;
+        // Vocabulary always syncs: the toggle is gone from every client and the
+        // field stays so stored configurations keep deserializing.
+        cfg.sync_vocabulary = true;
         cfg.sync_books = true;
         cfg.conflict_policy = reader_model::ConflictPolicy::Silent;
         self.storage
             .set_sync_kv(WEBDAV_CONFIG_KEY, &serde_json::to_string(&cfg)?)
+    }
+
+    /// Removes the stored cloud sync configuration.
+    ///
+    /// Turning sync off is a full clear: the next load returns the default
+    /// configuration and the user must enter their storage details again.
+    /// Secrets live in the platform credential stores and are cleared there.
+    pub fn clear_webdav_settings(&self) -> ReaderResult<()> {
+        self.storage.delete_sync_kv(WEBDAV_CONFIG_KEY)?;
+        if let Ok(mut guard) = self.cached_sync_client.lock() {
+            *guard = None;
+        }
+        Ok(())
     }
 
     pub fn load_webdav_settings(&self) -> ReaderResult<WebDavConfig> {
@@ -2053,6 +2081,9 @@ impl AppCore {
         cfg.sync_bookmarks = true;
         cfg.sync_notes = true;
         cfg.sync_shelf = true;
+        // A configuration saved while the toggle existed may still say false;
+        // treat it as on, so vocabulary sync cannot be left silently disabled.
+        cfg.sync_vocabulary = true;
         cfg.sync_books = true;
         cfg.conflict_policy = reader_model::ConflictPolicy::Silent;
         self.webdav_with_device(cfg)
@@ -2683,6 +2714,62 @@ mod tests {
 
     fn test_root(tag: &str) -> PathBuf {
         std::env::temp_dir().join(format!("reader-core-test-{}-{tag}", std::process::id()))
+    }
+
+    #[test]
+    fn webdav_settings_always_keep_vocabulary_sync_on() {
+        let root = test_root("sync_vocab_always_on");
+        let _ = std::fs::remove_dir_all(&root);
+        let core = AppCore::open(root.join("data"), root.join("cache"), None).unwrap();
+
+        // Saving a configuration with the flag off stores it as on: the toggle is
+        // gone from every client.
+        let cfg = reader_model::WebDavConfig {
+            sync_vocabulary: false,
+            ..Default::default()
+        };
+        core.save_webdav_settings(cfg).unwrap();
+        assert!(core.load_webdav_settings().unwrap().sync_vocabulary);
+
+        // A configuration an older build wrote with the flag off is also read as
+        // on, so vocabulary sync cannot stay silently disabled after the upgrade.
+        let stale = reader_model::WebDavConfig {
+            sync_vocabulary: false,
+            ..Default::default()
+        };
+        core.storage
+            .set_sync_kv(WEBDAV_CONFIG_KEY, &serde_json::to_string(&stale).unwrap())
+            .unwrap();
+        assert!(core.load_webdav_settings().unwrap().sync_vocabulary);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn clearing_webdav_settings_removes_the_stored_configuration() {
+        let root = test_root("clear_webdav_settings");
+        let _ = std::fs::remove_dir_all(&root);
+        let core = AppCore::open(root.join("data"), root.join("cache"), None).unwrap();
+
+        let cfg = reader_model::WebDavConfig {
+            enabled: true,
+            backend: "s3".to_string(),
+            s3_endpoint: "https://s3.example.com".to_string(),
+            s3_bucket: "reader".to_string(),
+            s3_access_key: "key".to_string(),
+            ..Default::default()
+        };
+        core.save_webdav_settings(cfg).unwrap();
+        assert!(!core.load_webdav_settings().unwrap().s3_endpoint.is_empty());
+
+        core.clear_webdav_settings().unwrap();
+        let cleared = core.load_webdav_settings().unwrap();
+        assert!(!cleared.enabled);
+        assert_eq!(cleared.backend, "webdav");
+        assert!(cleared.s3_endpoint.is_empty());
+        assert!(cleared.s3_access_key.is_empty());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -3828,7 +3915,6 @@ mod vocab_tests {
             .unwrap();
 
         let info = core.vocab_inspect("b4", 0, "range:9:12", "run").unwrap();
-        assert!(!info.limit_reached);
         assert!(info.can_collect());
     }
 
@@ -4027,6 +4113,84 @@ mod vocab_book_tests {
         let entries = core.vocab_entries_with_books("run").unwrap();
         assert_eq!(entries[0].book_title, "Old Title");
         assert!(!entries[0].book_available, "jumping must be disabled");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn web_sources_report_the_page_title_as_their_section() {
+        let (core, root) = core_with_dict("websource");
+        core.storage
+            .upsert_book(&reader_model::web_site_book("web:medium.com", 10))
+            .unwrap();
+        let context = "It was ubiquitous in the codebase.";
+        core.vocab_add_entry(
+            "web:medium.com",
+            0,
+            "web|https://medium.com/@u/post|p3f2a1b8|How I Learned Rust",
+            "running",
+            Some(context),
+            Some(7),
+            Some(17),
+        )
+        .unwrap();
+
+        let entries = core.vocab_entries_with_books("run").unwrap();
+        assert_eq!(entries.len(), 1);
+        // The domain is the book, the page title is the "section" slot.
+        assert_eq!(entries[0].book_title, "medium.com");
+        assert_eq!(entries[0].section_title, "How I Learned Rust");
+        assert!(entries[0].book_available);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn web_source_without_a_title_falls_back_to_the_url_path() {
+        let (core, root) = core_with_dict("websourcepath");
+        core.storage
+            .upsert_book(&reader_model::web_site_book("web:example.org", 10))
+            .unwrap();
+        core.vocab_add_entry(
+            "web:example.org",
+            0,
+            "web|https://example.org/docs/setup||",
+            "run",
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+
+        let entries = core.vocab_entries_with_books("run").unwrap();
+        assert_eq!(entries[0].book_title, "example.org");
+        assert_eq!(entries[0].section_title, "docs/setup");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ensure_web_site_books_is_idempotent_when_rows_already_exist() {
+        let (core, root) = core_with_dict("websitefix");
+        core.storage
+            .upsert_book(&reader_model::web_site_book("web:repair.io", 10))
+            .unwrap();
+        core.vocab_add_entry(
+            "web:repair.io",
+            0,
+            "web|https://repair.io/a|p1|T",
+            "run",
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+
+        // Every referenced site already has a row, so nothing is created.
+        assert_eq!(core.ensure_web_site_books(20).unwrap(), 0);
+        let row = core.storage.get_book("web:repair.io").unwrap().unwrap();
+        assert_eq!(row.title, "repair.io");
+        assert_eq!(
+            row.group_name.as_deref(),
+            Some(reader_model::WEB_SITE_GROUP)
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

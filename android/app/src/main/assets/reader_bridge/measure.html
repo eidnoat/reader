@@ -181,6 +181,21 @@
     return activeJobId === jobId ? results : null;
   }
 
+  function yieldToRenderer() {
+    if (!window.AndroidReaderMeasurer) {
+      return new Promise(function (r) { setTimeout(r, 16); });
+    }
+    return new Promise(function (r) {
+      setTimeout(function () {
+        if (typeof window.requestIdleCallback === "function") {
+          window.requestIdleCallback(function () { r(); }, { timeout: 120 });
+        } else {
+          r();
+        }
+      }, 24);
+    });
+  }
+
   async function measureWithIframePool(jobId, configJson, urls) {
     const results = new Array(urls.length).fill(1);
     const maxPool = window.AndroidReaderMeasurer ? 1 : 2;
@@ -200,7 +215,7 @@
             const idx = cursor++;
             if (idx >= urls.length) break;
             results[idx] = await measureUrlViaIframe(iframe, urls[idx], configJson, jobId);
-            await new Promise(function (r) { setTimeout(r, 16); });
+            await yieldToRenderer();
           }
           try {
             iframe.src = "about:blank";

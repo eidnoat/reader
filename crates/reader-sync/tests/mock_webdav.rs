@@ -1945,3 +1945,224 @@ fn download_retries_on_truncated_response_body() {
         "retry should resume with Range: bytes=10-"
     );
 }
+
+// ---- browser-extension site books (web:<host>) ------------------------------
+
+/// A device with **no imported books at all** must still pull its web vocabulary.
+///
+/// This is the scenario that used to deadlock: site books are deliberately kept
+/// out of `index.json`, and the local `books` table starts empty, so the only
+/// way to learn about `books/web:*/state.json` is to list the remote `books/`
+/// directory. It must happen before the `!active_books.is_empty()` gate, and the
+/// `books` row must exist before `vocab_entries` is written (foreign key).
+#[test]
+fn zero_shelf_device_discovers_web_site_books() {
+    let (url, log) = start_server_with_log(true);
+    let dir_a = tmp("web_zero_a");
+    let dir_b = tmp("web_zero_b");
+    let file_a = dir_a.join("book.txt");
+    std::fs::write(&file_a, b"seed").unwrap();
+
+    let a = Storage::open_in_memory().unwrap();
+    let ca = cfg(&url, "devA", ConflictPolicy::Silent);
+    a.upsert_book(&book("bk_seed", file_a.to_str().unwrap()))
+        .unwrap();
+    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+
+    // Device A: collect one word from a browser page (site book + source).
+    let mut site = reader_model::web_site_book("web:medium.com", 100);
+    site.book_id = "web:medium.com".into();
+    a.upsert_book(&site).unwrap();
+    a.vocab_add_entry(
+        "e_web_1",
+        "ubiquitous",
+        "ubiquitous",
+        "web:medium.com",
+        0,
+        "web|https://medium.com/@u/post|p3f2a1b8|How I Learned Rust",
+        "It was ubiquitous in the codebase.",
+        100,
+    )
+    .unwrap();
+    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+
+    // Device B is brand new: no books, no index merge to lean on.
+    let b = Storage::open_in_memory().unwrap();
+    let cb = cfg(&url, "devB", ConflictPolicy::Silent);
+    log.lock().unwrap().clear();
+    let pulled = reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
+
+    // Site books must not be reported as "books added": they never appear on
+    // any shelf, so the sync log would contradict the library count.
+    assert_eq!(
+        pulled.result.books_added, 1,
+        "only the seeded real book may be counted"
+    );
+
+    // The remote `books/` directory is enumerated exactly once per sync.
+    let propfinds = log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(m, p, _)| m == "PROPFIND" && p == "/sync/Reader/books")
+        .count();
+    assert_eq!(propfinds, 1, "listing must not be requested twice");
+
+    // The site book row was materialized and the source came through.
+    let site_row = b
+        .get_book("web:medium.com")
+        .unwrap()
+        .expect("site book row");
+    assert_eq!(site_row.title, "medium.com");
+    assert_eq!(
+        site_row.group_name.as_deref(),
+        Some(reader_model::WEB_SITE_GROUP)
+    );
+    assert!(site_row.local_path.is_none());
+    assert!(!site_row.has_file_on_remote);
+
+    let entries = b.vocab_entries_for_lemma("ubiquitous").unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].book_id, "web:medium.com");
+
+    // The library surfaces stay clean: only the seeded real book is listed,
+    // and the site book neither counts nor offers a shelf filter.
+    let listed: Vec<String> = b
+        .list_books(&reader_storage::LibraryQuery::default())
+        .unwrap()
+        .into_iter()
+        .map(|r| r.book_id)
+        .collect();
+    assert_eq!(listed, vec!["bk_seed".to_string()]);
+    assert_eq!(b.count_active_books().unwrap(), 1);
+    assert!(!b
+        .list_groups()
+        .unwrap()
+        .iter()
+        .any(|g| g == reader_model::WEB_SITE_GROUP));
+}
+
+/// Site books must never be written into `index.json`, and any entry that
+/// leaked there earlier must be dropped from the merge.
+#[test]
+fn web_site_books_are_excluded_from_the_remote_index() {
+    let (url, _log) = start_server_with_log(true);
+    let dir_a = tmp("web_index_a");
+    let dir_b = tmp("web_index_b");
+    let file_a = dir_a.join("book.txt");
+    std::fs::write(&file_a, b"seed").unwrap();
+
+    let a = Storage::open_in_memory().unwrap();
+    let ca = cfg(&url, "devA", ConflictPolicy::Silent);
+    a.upsert_book(&book("bk_seed", file_a.to_str().unwrap()))
+        .unwrap();
+    a.upsert_book(&reader_model::web_site_book("web:example.org", 100))
+        .unwrap();
+    // A site book only reaches the remote through a source; without one there is
+    // no `books/<id>/state.json` to list.
+    a.vocab_add_entry(
+        "e_web_idx",
+        "run",
+        "run",
+        "web:example.org",
+        0,
+        "web|https://example.org/a|p9|Example Page",
+        "A run.",
+        100,
+    )
+    .unwrap();
+    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+
+    // A second device must not resurrect it as an ordinary book either: any
+    // leaked index entry is stripped before the merge, and the discovery pass
+    // is what creates the row (with its group intact).
+    let b = Storage::open_in_memory().unwrap();
+    let cb = cfg(&url, "devB", ConflictPolicy::Silent);
+    reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
+    let all = b
+        .list_books(&reader_storage::LibraryQuery {
+            include_deleted: true,
+            include_web_sites: true,
+            ..Default::default()
+        })
+        .unwrap();
+    let row = all
+        .iter()
+        .find(|r| r.book_id == "web:example.org")
+        .expect("site book row must still exist after the index merge");
+    assert_eq!(
+        row.group_name.as_deref(),
+        Some(reader_model::WEB_SITE_GROUP),
+        "site book lost its group and would show up on the shelf"
+    );
+    assert!(row.local_path.is_none());
+
+    // Re-syncing from the device that owns the site book must not push it into
+    // the index either; the row stays a site book everywhere.
+    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+    let again = a.get_book("web:example.org").unwrap().unwrap();
+    assert_eq!(
+        again.group_name.as_deref(),
+        Some(reader_model::WEB_SITE_GROUP)
+    );
+}
+
+/// The S3 backend discovers site books through `ListObjectsV2 prefix=books/`.
+///
+/// Mirrors `zero_shelf_device_discovers_web_site_books` for the other remote
+/// backend, including pagination (the mock is configured with `max_keys = 2`).
+#[test]
+fn s3_zero_shelf_device_discovers_web_site_books_across_pages() {
+    let bucket = "reader-bucket";
+    let (endpoint, _log) = start_s3_server_with_max_keys(bucket, 2);
+    let dir_a = tmp("s3_web_a");
+    let dir_b = tmp("s3_web_b");
+    std::fs::create_dir_all(dir_a.join("books")).unwrap();
+
+    let a = Storage::open(&dir_a.join("reader.db")).unwrap();
+    let dirbook = dir_a.join("books/seed.txt");
+    std::fs::write(&dirbook, b"seed").unwrap();
+    let ca = s3_cfg(&endpoint, bucket, "devA", ConflictPolicy::Silent);
+    a.upsert_book(&book("bk_seed", dirbook.to_str().unwrap()))
+        .unwrap();
+
+    // Three different sites so the object list spans several pages.
+    for (i, host) in ["medium.com", "zenn.dev", "example.org"].iter().enumerate() {
+        let site = format!("web:{host}");
+        a.upsert_book(&reader_model::web_site_book(&site, 100))
+            .unwrap();
+        a.vocab_add_entry(
+            &format!("e_web_{i}"),
+            "ubiquitous",
+            "ubiquitous",
+            &site,
+            0,
+            &format!("web|https://{host}/a|p{i}|Page {i}"),
+            "It was ubiquitous.",
+            100,
+        )
+        .unwrap();
+    }
+    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+
+    // Brand-new device, no local books.
+    let b = Storage::open_in_memory().unwrap();
+    let cb = s3_cfg(&endpoint, bucket, "devB", ConflictPolicy::Silent);
+    let pulled = reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
+
+    assert_eq!(pulled.result.books_added, 1, "only bk_seed counts");
+    for host in ["medium.com", "zenn.dev", "example.org"] {
+        let id = format!("web:{host}");
+        let row = b
+            .get_book(&id)
+            .unwrap()
+            .unwrap_or_else(|| panic!("site book {id} not discovered"));
+        assert_eq!(row.title, *host);
+        assert_eq!(
+            row.group_name.as_deref(),
+            Some(reader_model::WEB_SITE_GROUP)
+        );
+        assert!(row.local_path.is_none());
+    }
+    assert_eq!(b.vocab_entries_for_lemma("ubiquitous").unwrap().len(), 3);
+}

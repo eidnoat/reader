@@ -1386,7 +1386,8 @@ struct ReaderView: View {
                         currentBookId: vm.book?.bookId ?? initialBook.bookId,
                         reloadToken: vocabCardReloadToken,
                         onDeleteEntry: { _ in
-                            vm.refreshVocabLexicon(syncAfterChange: true)
+                            // WordDetailSheet syncs the deleted source's own book.
+                            vm.refreshVocabLexicon(syncAfterChange: false)
                         },
                         onCollected: {
                             vm.refreshVocabLexicon(syncAfterChange: true)
@@ -1421,10 +1422,16 @@ struct ReaderView: View {
                 Task {
                     guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
                     let entries = (try? await engine.vocabEntries(lemma: target)) ?? []
+                    let affectedBooks = Set(entries.map(\.bookId).filter { !$0.isEmpty })
                     for entry in entries {
                         _ = try? await engine.vocabRemoveEntry(entryId: entry.entryId)
                     }
-                    vm.refreshVocabLexicon(syncAfterChange: true)
+                    // A word's sources can live in several books; sync all of them,
+                    // not only the book currently open.
+                    for bookId in affectedBooks {
+                        WebDavActions.triggerBookStateSync(bookId: bookId)
+                    }
+                    vm.refreshVocabLexicon(syncAfterChange: false)
                     vocabCardReloadToken += 1
                     NotificationCenter.default.post(name: .readerVocabDidChange, object: "reader")
                 }
@@ -1452,7 +1459,8 @@ struct ReaderView: View {
                     currentBookId: vm.book?.bookId ?? initialBook.bookId,
                     reloadToken: vocabCardReloadToken,
                     onDeleteEntry: { _ in
-                        vm.refreshVocabLexicon(syncAfterChange: true)
+                        // WordDetailSheet syncs the deleted source's own book.
+                        vm.refreshVocabLexicon(syncAfterChange: false)
                     },
                     onCollected: {
                         // The lexicon changed, so the reader repaints marks.
@@ -1479,12 +1487,16 @@ struct ReaderView: View {
                         Task {
                             guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
                             let entries = (try? await engine.vocabEntries(lemma: target)) ?? []
+                            let affectedBooks = Set(entries.map(\.bookId).filter { !$0.isEmpty })
                             for entry in entries {
                                 _ = try? await engine.vocabRemoveEntry(entryId: entry.entryId)
                             }
+                            for bookId in affectedBooks {
+                                WebDavActions.triggerBookStateSync(bookId: bookId)
+                            }
                             // Keep the card open and let it reload so the
                             // bookmark flips back to hollow.
-                            vm.refreshVocabLexicon(syncAfterChange: true)
+                            vm.refreshVocabLexicon(syncAfterChange: false)
                             vocabCardReloadToken += 1
                             NotificationCenter.default.post(name: .readerVocabDidChange, object: "reader")
                         }

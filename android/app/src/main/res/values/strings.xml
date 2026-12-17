@@ -287,8 +287,15 @@
     <string name="sync_backend_title">Sync Backend</string>
     <string name="sync_active_backend_fmt">Active: %1$s</string>
     <string name="sync_inactive_backend_fmt">Disabled (%1$s)</string>
+    <string name="sync_status_off">Off</string>
+    <string name="sync_disable_confirm_title">Turn off cloud sync?</string>
+    <string name="sync_disable_confirm_body">Cloud sync settings and stored credentials (Endpoint, Bucket, Access Key, Secret Key) on this device will be deleted. You will need to enter them again to re-enable sync. Local books and vocabulary are kept, remote files are not deleted, and other devices are unaffected.</string>
+    <string name="sync_disable_confirm_action">Turn off and delete</string>
+    <string name="sync_disabled">Cloud sync turned off. The saved configuration was deleted.</string>
+    <string name="sync_label_turn_off">Turn off</string>
+    <string name="sync_saved_sync_failed_fmt">Saved, but sync failed: %1$s</string>
+    <string name="settings_cloud_sync_off">Cloud sync is off</string>
     <string name="sync_enable_cloud">Enable Cloud Sync</string>
-    <string name="sync_vocabulary_label">Sync vocabulary book</string>
     <string name="vocab_entry_deleted">Word removed</string>
     <string name="vocab_collect_this_word">Save this word</string>
     <string name="vocab_collected_toast">Word saved</string>
@@ -309,7 +316,6 @@
     <string name="vocab_unsave_confirm_body">All saved sources for this word will be deleted.</string>
     <string name="vocab_unsave_confirm_ok">Remove</string>
     <string name="vocab_unsaved_toast">Removed from vocabulary book</string>
-    <string name="vocab_limit_reached">Limit of 3 reached — delete one to add another</string>
     <string name="vocab_book_removed">Book removed</string>
     <string name="vocab_book_removed_fmt">%1$s (book removed)</string>
     <string name="vocab_book_quote_fmt">%1$s</string>
@@ -328,8 +334,11 @@
     <string name="vocab_search_placeholder">Search</string>
     <string name="vocab_search_empty">No matching words</string>
     <string name="vocab_pos_other">Other</string>
-    <string name="vocab_sort_recent_long">Collection Time</string>
-    <string name="vocab_sort_alpha_long">Alphabetical (A–Z)</string>
+    <string name="vocab_sort_recent_long">Time</string>
+    <string name="vocab_sort_alpha_long">A–Z</string>
+    <!-- Spoken/accessibility label for the sort icon; the menu items are shorter. -->
+    <string name="vocab_sort_recent_tip">Sort by collection time</string>
+    <string name="vocab_sort_alpha_tip">Sort alphabetically (A–Z)</string>
     <string name="sync_enable_webdav">Enable Cloud Sync (WebDAV)</string>
     <string name="sync_server_url_label">Server URL (https://host/dav)</string>
     <string name="sync_username_label">Username</string>

@@ -114,20 +114,11 @@ struct SettingsView: View {
                 } label: {
                     let isS3 = webdav?.backend == "s3"
                     let provider = L10n.string(isS3 ? "sync_provider_s3" : "sync_provider_webdav")
-                    let hasTarget: Bool = {
-                        guard let wd = webdav else { return false }
-                        return isS3
-                            ? !wd.s3Endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            : !wd.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    }()
                     let summary: String = {
-                        if let wd = webdav, wd.enabled, hasTarget {
+                        if let wd = webdav, wd.enabled, WebDavActions.isSyncConfigured(wd) {
                             return L10n.format("settings_cloud_sync_enabled_fmt", provider, WebDavActions.syncTargetLabel(wd), wd.rootPath)
-                        } else if let wd = webdav, hasTarget {
-                            return L10n.format("settings_cloud_sync_saved_fmt", provider, WebDavActions.syncTargetLabel(wd))
-                        } else {
-                            return L10n.string("settings_cloud_sync_unconfigured")
                         }
+                        return L10n.string("settings_cloud_sync_off")
                     }()
                     HStack(spacing: 12) {
                         SettingsRowIcon(systemName: "icloud.fill", color: .cyan)

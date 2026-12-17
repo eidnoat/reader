@@ -271,7 +271,6 @@ pub struct VocabCollectibleDto {
     pub lemma: String,
     pub word_form: String,
     pub already_collected: bool,
-    pub limit_reached: bool,
     /// True when the UI should show the collect action.
     pub can_collect: bool,
 }
@@ -283,7 +282,6 @@ impl From<reader_vocab::CollectibleInfo> for VocabCollectibleDto {
             lemma: info.lemma,
             word_form: info.word_form,
             already_collected: info.already_collected,
-            limit_reached: info.limit_reached,
         }
     }
 }
@@ -612,6 +610,8 @@ impl ReaderEngine {
                 _ => LibrarySort::UpdatedDesc,
             },
             include_deleted: false,
+            // Library surfaces never show browser site books.
+            include_web_sites: false,
         };
         let books = self
             .blocking(move |core| core.list_books_filtered(&query))
@@ -1100,11 +1100,6 @@ impl ReaderEngine {
         Ok(marks.into_iter().map(Into::into).collect())
     }
 
-    /// Trims every lemma back to three sources; returns removed entry ids.
-    pub async fn vocab_enforce_limits(&self) -> Result<Vec<String>, FfiError> {
-        self.blocking(|core| core.vocab_enforce_limits()).await
-    }
-
     pub async fn list_notes(&self, book_id: String) -> Result<Vec<BookNoteDto>, FfiError> {
         let notes = self.blocking(move |core| core.list_notes(&book_id)).await?;
         Ok(notes.into_iter().map(Into::into).collect())
@@ -1422,6 +1417,10 @@ impl ReaderEngine {
     pub async fn save_webdav_settings(&self, cfg: WebDavConfigDto) -> Result<(), FfiError> {
         self.blocking(move |core| core.save_webdav_settings(cfg.into()))
             .await
+    }
+
+    pub async fn clear_webdav_settings(&self) -> Result<(), FfiError> {
+        self.blocking(|core| core.clear_webdav_settings()).await
     }
 
     pub async fn get_sync_logs(&self) -> Result<Vec<String>, FfiError> {

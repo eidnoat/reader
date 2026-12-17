@@ -23,6 +23,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -31,9 +32,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -57,7 +58,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.eidnoat.reader.R
 import com.eidnoat.reader.ui.adaptive.DeviceLayoutClass
 import com.eidnoat.reader.ui.adaptive.isTabletLike
-import uniffi.reader_ffi.WebDavConfigDto
 
 @Composable
 fun WebDavScreen(
@@ -67,10 +67,24 @@ fun WebDavScreen(
     vm: WebDavViewModel = viewModel(),
 ) {
     val st by vm.state.collectAsState()
-    val cfg = st.config
     val pad = if (layoutClass.isTabletLike()) 24.dp else 16.dp
     val context = LocalContext.current
     var showS3Advanced by remember { mutableStateOf(false) }
+    var showDisableConfirm by remember { mutableStateOf(false) }
+
+    // Wait for the stored configuration before showing the form; otherwise the
+    // default empty config flashes and a quick edit can be overwritten by load.
+    if (!st.loaded) {
+        Column(modifier = modifier.fillMaxSize()) {}
+        return
+    }
+    val cfg = st.config
+
+    // The ViewModel survives leaving this sub-page, so drop unsaved edits when it
+    // is shown again; otherwise a draft returns looking like saved settings.
+    LaunchedEffect(Unit) {
+        vm.reloadFromPersisted()
+    }
 
     LaunchedEffect(st.toastEvent) {
         val event = st.toastEvent ?: return@LaunchedEffect
@@ -90,7 +104,9 @@ fun WebDavScreen(
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SwitchRow(stringResource(R.string.sync_enable_cloud), cfg.enabled) { v ->
-                    vm.setCloudSyncEnabled(v)
+                    // Turning sync off is destructive and always asks first; the
+                    // switch stays on until the user confirms.
+                    if (!v) showDisableConfirm = true else vm.setCloudSyncEnabled(true)
                 }
                 val persisted = st.persistedConfig
                 val activeCfg = persisted ?: cfg
@@ -102,17 +118,17 @@ fun WebDavScreen(
                 } else {
                     activeCfg.serverUrl.trim()
                 }
-                val hasConfiguredBackend = if (activeCfg.backend == "s3") {
-                    activeCfg.s3Endpoint.trim().isNotEmpty() || activeCfg.s3AccessKey.trim().isNotEmpty()
-                } else {
-                    activeCfg.serverUrl.trim().isNotEmpty()
-                }
+                // One predicate for Save, the status line and cleanup: S3 needs
+                // endpoint + access key + secret; WebDAV needs a server URL.
+                val configComplete = WebDavActions.isSyncConfigured(cfg)
                 val backendDetail = if (endpointHint.isNotEmpty()) "$backendName · $endpointHint" else backendName
-                val isPersistedEnabled = persisted?.enabled == true
-                val statusText = when {
-                    isPersistedEnabled -> "● " + stringResource(R.string.sync_active_backend_fmt, backendDetail)
-                    hasConfiguredBackend -> "● " + stringResource(R.string.translation_paused_service_fmt, backendName)
-                    else -> "● " + stringResource(R.string.translation_unconfigured_status)
+                val isPersistedEnabled = persisted != null && persisted.enabled &&
+                    WebDavActions.isSyncConfigured(persisted)
+                // Only two states: active (saved, complete configuration) or off.
+                val statusText = if (isPersistedEnabled) {
+                    "● " + stringResource(R.string.sync_active_backend_fmt, backendDetail)
+                } else {
+                    "● " + stringResource(R.string.sync_status_off)
                 }
                 Text(
                     text = statusText,
@@ -155,7 +171,7 @@ fun WebDavScreen(
                             value = cfg.s3Endpoint,
                             onValueChange = { v -> vm.updateConfig { it.copy(s3Endpoint = v) } },
                             enabled = cfg.enabled,
-                            label = { Text(stringResource(R.string.sync_s3_endpoint_label)) },
+                            label = { Text(fieldLabel(stringResource(R.string.sync_s3_endpoint_label), required = true)) },
                             placeholder = { Text("https://<account>.r2.cloudflarestorage.com") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -165,15 +181,10 @@ fun WebDavScreen(
                             value = cfg.s3Bucket,
                             onValueChange = { v -> vm.updateConfig { it.copy(s3Bucket = v) } },
                             enabled = cfg.enabled,
-                            label = {
-                                Text(
-                                    if (cfg.s3Bucket.isBlank()) {
-                                        "${stringResource(R.string.sync_s3_bucket_label)} (reader)"
-                                    } else {
-                                        stringResource(R.string.sync_s3_bucket_label)
-                                    },
-                                )
-                            },
+                            // The label stays the field's name; the placeholder
+                            // carries the default. Swapping the label for the value
+                            // made label and field read the same once filled.
+                            label = { Text(stringResource(R.string.sync_s3_bucket_label)) },
                             placeholder = { Text("reader") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
@@ -182,7 +193,7 @@ fun WebDavScreen(
                             value = cfg.s3AccessKey,
                             onValueChange = { v -> vm.updateConfig { it.copy(s3AccessKey = v) } },
                             enabled = cfg.enabled,
-                            label = { Text(stringResource(R.string.sync_s3_access_key_label)) },
+                            label = { Text(fieldLabel(stringResource(R.string.sync_s3_access_key_label), required = true)) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -190,7 +201,7 @@ fun WebDavScreen(
                             value = cfg.s3SecretKey,
                             onValueChange = { v -> vm.updateConfig { it.copy(s3SecretKey = v) } },
                             enabled = cfg.enabled,
-                            label = { Text(stringResource(R.string.sync_s3_secret_key_label)) },
+                            label = { Text(fieldLabel(stringResource(R.string.sync_s3_secret_key_label), required = true)) },
                             singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -258,7 +269,7 @@ fun WebDavScreen(
                                             onValueChange = { v -> vm.updateConfig { it.copy(rootPath = v) } },
                                             enabled = cfg.enabled,
                                             label = { Text(stringResource(R.string.sync_root_path_label)) },
-                                            placeholder = { Text("/Reader") },
+                                            placeholder = { Text("/") },
                                             singleLine = true,
                                             modifier = Modifier.fillMaxWidth(),
                                         )
@@ -276,7 +287,7 @@ fun WebDavScreen(
                             value = cfg.serverUrl,
                             onValueChange = { v -> vm.updateConfig { it.copy(serverUrl = v) } },
                             enabled = cfg.enabled,
-                            label = { Text(stringResource(R.string.sync_server_url_label)) },
+                            label = { Text(fieldLabel(stringResource(R.string.sync_server_url_label), required = true)) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                             modifier = Modifier.fillMaxWidth(),
@@ -308,13 +319,6 @@ fun WebDavScreen(
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                    HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                    SwitchRow(
-                        stringResource(R.string.sync_vocabulary_label),
-                        cfg.syncVocabulary,
-                    ) { v ->
-                        vm.updateConfig { it.copy(syncVocabulary = v) }
-                    }
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -324,7 +328,7 @@ fun WebDavScreen(
                     ) {
                         Button(
                             onClick = { vm.save(onSynced = onLibraryChanged) },
-                            enabled = cfg.enabled && !st.busy,
+                            enabled = cfg.enabled && configComplete && !st.busy,
                         ) {
                             Text(stringResource(R.string.action_save))
                         }
@@ -339,7 +343,42 @@ fun WebDavScreen(
             }
         }
     }
+
+    if (showDisableConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDisableConfirm = false },
+            title = { Text(stringResource(R.string.sync_disable_confirm_title)) },
+            text = { Text(stringResource(R.string.sync_disable_confirm_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDisableConfirm = false
+                        vm.disableCloudSync()
+                    },
+                ) {
+                    Text(
+                        stringResource(R.string.sync_disable_confirm_action),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDisableConfirm = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
 }
+
+/**
+ * A field label with the optional required marker.
+ *
+ * Save stays disabled until these are filled, so the marker explains why.
+ */
+@Composable
+private fun fieldLabel(text: String, required: Boolean): String =
+    if (required) "$text *" else text
 
 @Composable
 private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
@@ -353,5 +392,3 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
     }
 }
 
-@Suppress("unused")
-private fun WebDavConfigDto.isConfigured() = serverUrl.isNotBlank()

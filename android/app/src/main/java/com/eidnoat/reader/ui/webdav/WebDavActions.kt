@@ -251,6 +251,29 @@ object WebDavActions {
     fun effectiveS3Bucket(raw: String): String =
         raw.trim().trim('/').ifEmpty { "reader" }
 
+    /** Off state for cloud sync: no stored configuration and no credentials. */
+    fun emptyConfig(): WebDavConfigDto = WebDavConfigDto(
+        enabled = false,
+        backend = "webdav",
+        serverUrl = "",
+        username = "",
+        password = "",
+        rootPath = "/",
+        s3Endpoint = "",
+        s3Region = "auto",
+        s3Bucket = "",
+        s3AccessKey = "",
+        s3SecretKey = "",
+        s3PathStyle = true,
+        syncProgress = true,
+        syncBookmarks = true,
+        syncNotes = true,
+        syncShelf = true,
+        syncVocabulary = true,
+        syncBooks = true,
+        conflictPolicy = "silent",
+    )
+
     fun isSyncConfigured(cfg: WebDavConfigDto): Boolean =
         if (cfg.backend == "s3") {
             cfg.s3Endpoint.isNotBlank() &&
@@ -270,23 +293,41 @@ object WebDavActions {
         }
 
     suspend fun loadConfig(ctx: Context): WebDavConfigDto = withContext(Dispatchers.IO) {
-        val cfg = ReaderCoreHolder.engine().loadWebdavSettings()
+        val engine = ReaderCoreHolder.engine()
+        val cfg = engine.loadWebdavSettings()
         val hasWebDavAccount = cfg.serverUrl.isNotBlank() || cfg.username.isNotBlank()
         val hasS3Account = cfg.s3Endpoint.isNotBlank() || cfg.s3AccessKey.isNotBlank()
-        if (!cfg.enabled && !hasWebDavAccount && !hasS3Account) {
-            return@withContext cfg.copy(password = "", s3SecretKey = "")
-        }
-        val creds = SecureCredentialStore(ctx).loadCredentials()
-        cfg.copy(
+        val store = SecureCredentialStore(ctx)
+        val creds = store.loadCredentials()
+        val loaded = cfg.copy(
             password = if (hasWebDavAccount) creds.password else "",
             s3SecretKey = if (hasS3Account) creds.s3SecretKey else "",
         )
+        // Cloud sync has only two states: active (enabled + complete) or off.
+        // Any legacy disabled/incomplete record is treated as off and cleaned up.
+        if (!loaded.enabled || !isSyncConfigured(loaded)) {
+            val hasStored = cfg.enabled || hasWebDavAccount || hasS3Account ||
+                cfg.s3Bucket.isNotBlank() || cfg.rootPath != "/" || cfg.backend != "webdav" ||
+                creds.password.isNotEmpty() || creds.s3SecretKey.isNotEmpty()
+            if (hasStored) {
+                store.clearSyncCredentials()
+                runCatching { engine.clearWebdavSettings() }
+            }
+            return@withContext emptyConfig()
+        }
+        loaded
     }
 
     suspend fun saveConfig(ctx: Context, cfg: WebDavConfigDto) = withContext(Dispatchers.IO) {
         val store = SecureCredentialStore(ctx)
         store.saveCredentials(cfg.password, cfg.s3SecretKey)
         ReaderCoreHolder.engine().saveWebdavSettings(cfg.copy(password = "", s3SecretKey = ""))
+    }
+
+    /** Deletes the stored configuration and sync credentials (translation secrets stay). */
+    suspend fun clearConfig(ctx: Context) = withContext(Dispatchers.IO) {
+        SecureCredentialStore(ctx.applicationContext).clearSyncCredentials()
+        ReaderCoreHolder.engine().clearWebdavSettings()
     }
 
     private fun loadTranslationSyncParams(ctx: Context): Triple<TranslationSecretsDto, String?, String?> {
@@ -403,7 +444,8 @@ object WebDavActions {
     /** Lightweight global vocabulary mastery status sync (`vocab_status.json` only). */
     suspend fun syncVocabStatusIfEnabled(ctx: Context) {
         val cfg = runCatching { loadConfig(ctx.applicationContext) }.getOrNull() ?: return
-        if (!cfg.enabled || !cfg.syncVocabulary || !isSyncConfigured(cfg)) return
+        // Vocabulary always syncs; the toggle is gone and the core forces the flag.
+        if (!cfg.enabled || !isSyncConfigured(cfg)) return
         withContext(Dispatchers.IO) {
             runCatching { ReaderCoreHolder.engine().syncWebdavVocabStatus(cfg) }
         }
@@ -454,8 +496,10 @@ object WebDavActions {
     }
 
     suspend fun isCloudSyncEnabled(ctx: Context): Boolean = withContext(Dispatchers.IO) {
-        val cfg = runCatching { ReaderCoreHolder.engine().loadWebdavSettings() }.getOrNull()
-            ?: return@withContext false
+        // loadConfig merges the Keystore secret before checking completeness;
+        // loadWebdavSettings alone has the secret field stripped, which made S3
+        // look unconfigured here.
+        val cfg = runCatching { loadConfig(ctx) }.getOrNull() ?: return@withContext false
         cfg.enabled && isSyncConfigured(cfg)
     }
 

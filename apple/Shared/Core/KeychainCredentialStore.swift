@@ -63,13 +63,18 @@ final class KeychainCredentialStore {
         saveUnifiedBlob(blob)
     }
 
-    func clear() {
+    /// Removes cloud-sync secrets while keeping translation secrets in the blob.
+    func clearSyncCredentials() {
         lock.lock()
         defer { lock.unlock() }
         var blob = loadUnifiedBlob() ?? Credentials()
         blob.webdavPassword = ""
         blob.s3SecretKey = ""
         saveUnifiedBlob(blob)
+    }
+
+    func clear() {
+        clearSyncCredentials()
     }
 
     struct TranslationHeaderSecret: Codable, Equatable {

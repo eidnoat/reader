@@ -263,6 +263,31 @@ enum WebDavActions {
     }
     private static let foregroundGate = ForegroundSyncGate()
 
+    /// Off state for cloud sync: no stored configuration and no credentials.
+    static func emptyConfig() -> WebDavConfigDto {
+        WebDavConfigDto(
+            enabled: false,
+            backend: "webdav",
+            serverUrl: "",
+            username: "",
+            password: "",
+            rootPath: "/",
+            s3Endpoint: "",
+            s3Region: "auto",
+            s3Bucket: "",
+            s3AccessKey: "",
+            s3SecretKey: "",
+            s3PathStyle: true,
+            syncProgress: true,
+            syncBookmarks: true,
+            syncNotes: true,
+            syncShelf: true,
+            syncVocabulary: true,
+            syncBooks: true,
+            conflictPolicy: "silent"
+        )
+    }
+
     static func effectiveS3Bucket(_ raw: String) -> String {
         let trimmed = raw
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -289,20 +314,29 @@ enum WebDavActions {
     }
 
     static func loadConfig() async throws -> WebDavConfigDto {
-        var cfg = try await ReaderEngineHolder.shared.engine().loadWebdavSettings()
+        let cfg = try await ReaderEngineHolder.shared.engine().loadWebdavSettings()
         let hasWebDavAccount = !cfg.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !cfg.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let hasS3Account = !cfg.s3Endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !cfg.s3AccessKey.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines).isEmpty
-        if cfg.enabled || hasWebDavAccount || hasS3Account {
-            let creds = KeychainCredentialStore.shared.loadCredentials()
-            cfg.password = hasWebDavAccount ? creds.password : ""
-            cfg.s3SecretKey = hasS3Account ? creds.s3SecretKey : ""
-        } else {
-            cfg.password = ""
-            cfg.s3SecretKey = ""
+        let creds = KeychainCredentialStore.shared.loadCredentials()
+        var loaded = cfg
+        loaded.password = hasWebDavAccount ? creds.password : ""
+        loaded.s3SecretKey = hasS3Account ? creds.s3SecretKey : ""
+        // Cloud sync has only two states: active (enabled + complete) or off.
+        // Any legacy disabled/incomplete record is treated as off and cleaned up.
+        guard loaded.enabled, isSyncConfigured(loaded) else {
+            let hasStored = cfg.enabled || hasWebDavAccount || hasS3Account
+                || !cfg.s3Bucket.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || cfg.rootPath != "/" || cfg.backend != "webdav"
+                || !creds.password.isEmpty || !creds.s3SecretKey.isEmpty
+            if hasStored {
+                KeychainCredentialStore.shared.clearSyncCredentials()
+                try? await ReaderEngineHolder.shared.engine().clearWebdavSettings()
+            }
+            return emptyConfig()
         }
-        return cfg
+        return loaded
     }
 
     static func saveConfig(_ cfg: WebDavConfigDto) async throws {
@@ -311,6 +345,12 @@ enum WebDavActions {
         sanitized.password = ""
         sanitized.s3SecretKey = ""
         try await ReaderEngineHolder.shared.engine().saveWebdavSettings(cfg: sanitized)
+    }
+
+    /// Deletes the stored configuration and sync credentials (translation secrets stay).
+    static func clearConfig() async throws {
+        KeychainCredentialStore.shared.clearSyncCredentials()
+        try await ReaderEngineHolder.shared.engine().clearWebdavSettings()
     }
 
     static func recordFullSyncCompleted() {
@@ -471,9 +511,9 @@ enum WebDavActions {
 
     /// Lightweight global vocabulary mastery status sync (`vocab_status.json` only).
     static func syncVocabStatusIfEnabled() async {
+        // Vocabulary always syncs; the toggle is gone and the core forces the flag.
         guard let cfg = try? await loadConfig(),
               cfg.enabled,
-              cfg.syncVocabulary,
               isSyncConfigured(cfg)
         else { return }
         _ = try? await ReaderEngineHolder.shared.engine().syncWebdavVocabStatus(cfg: cfg)
@@ -515,7 +555,10 @@ enum WebDavActions {
     }
 
     static func isCloudSyncEnabled() async -> Bool {
-        guard let cfg = try? await ReaderEngineHolder.shared.engine().loadWebdavSettings() else { return false }
+        // loadConfig merges the Keychain secret before checking completeness;
+        // loadWebdavSettings alone has the secret field stripped, which made S3
+        // look unconfigured here.
+        guard let cfg = try? await loadConfig() else { return false }
         return cfg.enabled && isSyncConfigured(cfg)
     }
 
