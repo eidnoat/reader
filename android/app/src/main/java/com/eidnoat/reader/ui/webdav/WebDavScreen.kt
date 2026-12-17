@@ -72,6 +72,12 @@ fun WebDavScreen(
     val context = LocalContext.current
     var showS3Advanced by remember { mutableStateOf(false) }
 
+    // The ViewModel survives leaving this sub-page, so drop unsaved edits when it
+    // is shown again; otherwise a draft returns looking like saved settings.
+    LaunchedEffect(Unit) {
+        vm.reloadFromPersisted()
+    }
+
     LaunchedEffect(st.toastEvent) {
         val event = st.toastEvent ?: return@LaunchedEffect
         Toast.makeText(context, event.second, Toast.LENGTH_SHORT).show()

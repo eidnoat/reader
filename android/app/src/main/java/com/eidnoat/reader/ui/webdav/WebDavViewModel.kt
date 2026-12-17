@@ -69,6 +69,18 @@ class WebDavViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(config = transform(it.config)) }
     }
 
+    /**
+     * Reverts unsaved edits to the last persisted configuration.
+     *
+     * The settings sub-page is swapped by a state variable rather than a nav
+     * destination, so this ViewModel outlives a visit and a half-edited form
+     * came back on the next one looking like stored configuration.
+     */
+    fun reloadFromPersisted() {
+        val persisted = _state.value.persistedConfig ?: return
+        _state.update { it.copy(config = persisted) }
+    }
+
     fun setCloudSyncEnabled(enabled: Boolean) {
         if (enabled) {
             _state.update { it.copy(config = it.config.copy(enabled = true)) }

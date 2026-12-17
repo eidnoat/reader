@@ -65,6 +65,18 @@ final class WebDavViewModel: ObservableObject {
         }
     }
 
+    /// Reverts unsaved edits to the last persisted configuration.
+    ///
+    /// The macOS settings screen hosts this view in a TabView, so its
+    /// `@StateObject` outlives a visit: without this, a half-edited form came
+    /// back on the next visit looking like stored configuration. iOS pushes the
+    /// view and reloads anyway; making it explicit keeps both platforms the same.
+    func reloadFromPersisted() {
+        if let persisted = persistedConfig {
+            config = persisted
+        }
+    }
+
     func setCloudSyncEnabled(_ enabled: Bool) {
         if enabled {
             config.enabled = true

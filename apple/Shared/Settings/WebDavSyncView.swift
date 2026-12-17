@@ -6,6 +6,13 @@ struct WebDavSyncView: View {
     var onLibraryChanged: () -> Void
 
     var body: some View {
+        content
+            // Applies to the macOS tab, which keeps its @StateObject between
+            // visits: unsaved edits must not survive leaving the screen.
+            .onAppear { vm.reloadFromPersisted() }
+    }
+
+    private var content: some View {
         Group {
             if vm.loaded {
                 Form {
