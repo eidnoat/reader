@@ -24,6 +24,33 @@ const REQUIRED = ["endpoint", "accessKey", "secretKey"];
 /** Matches `DEFAULT_S3_BUCKET` in reader-model. */
 const DEFAULT_BUCKET = "reader";
 
+// ---- section navigation, two-column dialog ---------------------------------
+
+const SECTIONS = { sync: "Cloud Sync", backup: "Backup" };
+
+/**
+ * Shows one settings section and marks its navigation item.
+ *
+ * Two sections is not enough to justify a router, so this toggles the panels in
+ * place; the page keeps the same ids the rest of the script already reads.
+ */
+function showSection(name) {
+  const target = Object.prototype.hasOwnProperty.call(SECTIONS, name) ? name : "sync";
+  for (const item of document.querySelectorAll(".nav-item")) {
+    if (item.dataset.section === target) item.setAttribute("aria-current", "page");
+    else item.removeAttribute("aria-current");
+  }
+  for (const key of Object.keys(SECTIONS)) {
+    document.getElementById(`panel-${key}`).hidden = key !== target;
+  }
+  document.getElementById("sectionTitle").textContent = SECTIONS[target];
+}
+
+for (const item of document.querySelectorAll(".nav-item")) {
+  item.addEventListener("click", () => showSection(item.dataset.section));
+}
+showSection("sync");
+
 /** Chrome rejects with DOMException too; String() hides its message. */
 function describeError(error) {
   if (!error) return "unknown error";

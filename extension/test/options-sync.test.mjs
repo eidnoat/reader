@@ -196,3 +196,22 @@ test("a disabled Save explains what is missing", () => {
   // Separate from #status, which reports save results and must not be clobbered.
   assert.doesNotMatch(page, /setStatus\(`Fill in/);
 });
+
+test("the settings page is a two-column dialog with two sections", () => {
+  // One tall column gave no sense of how the page is organised; the reader's
+  // own settings window is a floating dialog with navigation on the left.
+  assert.match(html, /class="dialog"/);
+  assert.match(html, /class="sidebar"/);
+  assert.match(html, /class="nav-item" id="navSync" data-section="sync"/);
+  assert.match(html, /class="nav-item" id="navBackup" data-section="backup"/);
+  assert.match(html, /id="panel-sync"/);
+  assert.match(html, /id="panel-backup" hidden/);
+  assert.match(html, /id="sectionTitle">Cloud Sync</);
+});
+
+test("the navigation switches the visible panel", () => {
+  assert.match(page, /function showSection\(name\)/);
+  assert.match(page, /document\.getElementById\(`panel-\$\{key\}`\)\.hidden = key !== target/);
+  assert.match(page, /showSection\("sync"\)/);
+  assert.match(page, /addEventListener\("click", \(\) => showSection\(item\.dataset\.section\)\)/);
+});

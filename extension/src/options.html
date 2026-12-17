@@ -13,6 +13,8 @@
         --accent: #0969da;
         --danger: #cf222e;
         --ok: #1a7f37;
+        --backdrop: #eef1f4;
+        --hover-bg: #f2f4f7;
       }
       @media (prefers-color-scheme: dark) {
         :root {
@@ -23,25 +25,100 @@
           --accent: #4493f8;
           --danger: #f85149;
           --ok: #3fb950;
+          --backdrop: #010409;
+          --hover-bg: #161b22;
         }
       }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; }
       body {
         margin: 0;
-        padding: 28px 20px 60px;
-        background: var(--bg);
+        padding: 24px 16px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--backdrop);
         color: var(--fg);
         font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       }
-      main { max-width: 620px; margin: 0 auto; }
-      h1 { font-size: 19px; margin: 0 0 4px; }
-      p.lede { margin: 0 0 24px; color: var(--muted); }
-      fieldset {
+
+      /* A floating dialog with a navigation column, matching the reader's own
+         settings window. The form used to be one tall scrolling column, which
+         gave no sense of how the page is organised. */
+      .dialog {
+        display: flex;
+        width: min(920px, 100%);
+        height: min(640px, 100%);
+        min-height: 420px;
+        background: var(--bg);
         border: 1px solid var(--border);
-        border-radius: 10px;
-        padding: 16px 18px 18px;
-        margin: 0 0 18px;
+        border-radius: 14px;
+        box-shadow: 0 18px 48px rgba(0, 0, 0, .18);
+        overflow: hidden;
       }
-      legend { padding: 0 6px; font-weight: 600; }
+      .sidebar {
+        width: 208px;
+        flex: 0 0 auto;
+        padding: 16px 10px;
+        border-right: 1px solid var(--border);
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .sidebar-title {
+        padding: 4px 10px 10px;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .nav {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .nav-item {
+        display: block;
+        width: 100%;
+        text-align: left;
+        border: none;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        font-size: 13px;
+        padding: 7px 10px;
+        border-radius: 7px;
+        cursor: pointer;
+      }
+      .nav-item:hover { background: var(--hover-bg); }
+      .nav-item[aria-current="page"] { background: var(--hover-bg); font-weight: 600; }
+
+      .pane {
+        flex: 1 1 auto;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+      }
+      .pane-head {
+        flex: 0 0 auto;
+        padding: 14px 22px;
+        border-bottom: 1px solid var(--border);
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .pane-head .sep { margin: 0 6px; }
+      .pane-head #sectionTitle { color: var(--fg); font-weight: 600; }
+      .pane-body {
+        flex: 1 1 auto;
+        overflow-y: auto;
+        padding: 18px 22px 28px;
+      }
+      .panel[hidden] { display: none; }
+
+      p.lede { margin: 0 0 18px; color: var(--muted); font-size: 13px; }
+
       label { display: block; margin: 12px 0 4px; font-size: 13px; }
       label:first-of-type { margin-top: 0; }
       input[type="text"],
@@ -175,92 +252,105 @@
     </style>
   </head>
   <body>
-    <main>
-      <h1>Reader Vocabulary</h1>
-      <div id="banner" hidden></div>
-      <p class="lede">
-        Words collected in the browser live in this profile. Enable sync to share them with the
-        Reader apps through your own storage bucket.
-      </p>
+    <div class="dialog" role="dialog" aria-label="Reader Vocabulary settings">
+      <aside class="sidebar">
+        <div class="sidebar-title">Reader Vocabulary</div>
+        <nav class="nav" aria-label="Settings sections">
+          <button class="nav-item" id="navSync" data-section="sync" aria-current="page">
+            Cloud Sync
+          </button>
+          <button class="nav-item" id="navBackup" data-section="backup">Backup</button>
+        </nav>
+      </aside>
 
-      <fieldset>
-        <legend>Sync</legend>
-        <!-- Mirrors the native cloud-sync screen: the switch sits on top, a
-             status line describes the active backend, and the fields below are
-             dimmed and disabled -- not hidden -- when sync is off. Hiding them
-             made the card look empty and left a Save button with nothing to
-             save. -->
-        <label class="switch">
-          <input type="checkbox" id="enabled" role="switch" />
-          <span class="track" aria-hidden="true"><span class="knob"></span></span>
-          <span class="switch-label">Enable cloud sync</span>
-        </label>
+      <section class="pane">
+        <header class="pane-head">
+          Settings<span class="sep">/</span><span id="sectionTitle">Cloud Sync</span>
+        </header>
+        <div class="pane-body">
+          <div id="banner" hidden></div>
 
-        <p class="backend-status" id="backendStatus">● Not configured</p>
-
-        <div id="syncDetails" class="greyable">
-          <!-- Required fields carry a marker: without it a disabled Save looks
-               broken rather than conditional. -->
-          <label for="endpoint">Endpoint <span class="req" aria-hidden="true">*</span></label>
-          <input type="url" id="endpoint" placeholder="https://s3.example.com" required />
-
-          <!-- Not required: the reader's DEFAULT_S3_BUCKET applies, so an empty
-               field is a valid choice. The label stays the field's name; the
-               default is announced underneath so the two cannot be confused for
-               one another when they happen to match. -->
-          <label for="bucket">Bucket</label>
-          <input type="text" id="bucket" placeholder="reader" />
-          <p class="hint" id="bucketHint">Defaults to “reader” when empty.</p>
-
-          <label for="accessKey">Access key <span class="req" aria-hidden="true">*</span></label>
-          <input type="text" id="accessKey" autocomplete="off" required />
-
-          <label for="secretKey">Secret key <span class="req" aria-hidden="true">*</span></label>
-          <input type="password" id="secretKey" autocomplete="off" required />
-
-          <!-- Grouped exactly as the reader's Cloud Sync pane: the common fields
-               above, everything unusual behind Advanced Settings. -->
-          <details class="advanced">
-            <summary>Advanced Settings</summary>
-            <label for="region">Region (auto for R2)</label>
-            <input type="text" id="region" placeholder="auto" />
-
-            <label for="rootPath">Sync root folder (&lt;root&gt;/Reader)</label>
-            <input type="text" id="rootPath" placeholder="/" />
-            <p class="hint">
-              The <code>Reader</code> folder is appended to this, so <code>/</code> writes to
-              <code>Reader/books/&lt;site&gt;/state.json</code> -- the same place the apps use.
+          <div class="panel" id="panel-sync">
+            <p class="lede">
+              Words collected in the browser live in this profile. Enable sync to share them with
+              the Reader apps through your own storage bucket.
             </p>
-          </details>
 
+            <!-- Mirrors the native cloud-sync screen: the switch sits on top, a
+                 status line describes the active backend, and the fields below
+                 are dimmed and disabled -- not hidden -- when sync is off. -->
+            <label class="switch">
+              <input type="checkbox" id="enabled" role="switch" />
+              <span class="track" aria-hidden="true"><span class="knob"></span></span>
+              <span class="switch-label">Enable cloud sync</span>
+            </label>
+
+            <p class="backend-status" id="backendStatus">● Not configured</p>
+
+            <div id="syncDetails" class="greyable">
+              <!-- Required fields carry a marker: without it a disabled Save looks
+                   broken rather than conditional. -->
+              <label for="endpoint">Endpoint <span class="req" aria-hidden="true">*</span></label>
+              <input type="url" id="endpoint" placeholder="https://s3.example.com" required />
+
+              <!-- Not required: the reader's DEFAULT_S3_BUCKET applies, so an empty
+                   field is a valid choice. The label stays the field's name; the
+                   default is announced underneath so the two cannot be confused
+                   for one another when they happen to match. -->
+              <label for="bucket">Bucket</label>
+              <input type="text" id="bucket" placeholder="reader" />
+              <p class="hint" id="bucketHint">Defaults to “reader” when empty.</p>
+
+              <label for="accessKey">Access key <span class="req" aria-hidden="true">*</span></label>
+              <input type="text" id="accessKey" autocomplete="off" required />
+
+              <label for="secretKey">Secret key <span class="req" aria-hidden="true">*</span></label>
+              <input type="password" id="secretKey" autocomplete="off" required />
+
+              <!-- Grouped exactly as the reader's Cloud Sync pane: the common
+                   fields above, everything unusual behind Advanced Settings. -->
+              <details class="advanced">
+                <summary>Advanced Settings</summary>
+                <label for="region">Region (auto for R2)</label>
+                <input type="text" id="region" placeholder="auto" />
+
+                <label for="rootPath">Sync root folder (&lt;root&gt;/Reader)</label>
+                <input type="text" id="rootPath" placeholder="/" />
+                <p class="hint">
+                  The <code>Reader</code> folder is appended to this, so <code>/</code> writes to
+                  <code>Reader/books/&lt;site&gt;/state.json</code> -- the same place the apps
+                  use.
+                </p>
+              </details>
+            </div>
+
+            <div class="actions">
+              <!-- Disabled while sync is off, and while required fields are
+                   blank: the native screen does the same rather than failing on
+                   save. -->
+              <button class="primary" id="save">Save</button>
+              <span id="status"></span>
+            </div>
+            <p class="hint" id="missingHint" hidden></p>
+
+            <p class="hint" id="lastSync"></p>
+          </div>
+
+          <div class="panel" id="panel-backup" hidden>
+            <p class="lede">
+              Words are stored inside the extension. Uninstalling it deletes them, so export a
+              backup before removing the extension if you are not syncing.
+            </p>
+            <div class="actions">
+              <button id="export">Export JSON</button>
+              <button id="import">Import JSON…</button>
+              <input type="file" id="importFile" accept="application/json,.json" hidden />
+              <span id="backupStatus" class="hint"></span>
+            </div>
+          </div>
         </div>
-
-        <div class="actions">
-          <!-- Disabled while sync is off, and while required fields are blank:
-               the native screen does the same rather than failing on save. -->
-          <button class="primary" id="save">Save</button>
-          <span id="status"></span>
-        </div>
-        <p class="hint" id="missingHint" hidden></p>
-
-        <p class="hint" id="lastSync"></p>
-      </fieldset>
-
-
-      <fieldset>
-        <legend>Backup</legend>
-        <p class="hint">
-          Words are stored inside the extension. Uninstalling it deletes them, so export a
-          backup before removing the extension if you are not syncing.
-        </p>
-        <div class="actions">
-          <button id="export">Export JSON</button>
-          <button id="import">Import JSON…</button>
-          <input type="file" id="importFile" accept="application/json,.json" hidden />
-          <span id="backupStatus" class="hint"></span>
-        </div>
-      </fieldset>
-    </main>
+      </section>
+    </div>
     <script src="options.js"></script>
   </body>
 </html>
