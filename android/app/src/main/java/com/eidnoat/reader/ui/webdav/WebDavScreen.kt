@@ -102,21 +102,23 @@ fun WebDavScreen(
                 } else {
                     activeCfg.serverUrl.trim()
                 }
-                val hasConfiguredBackend = if (activeCfg.backend == "s3") {
-                    activeCfg.s3Endpoint.trim().isNotEmpty() || activeCfg.s3AccessKey.trim().isNotEmpty()
-                } else {
-                    activeCfg.serverUrl.trim().isNotEmpty()
-                }
                 // Fields with no sensible default. Bucket is excluded: an empty one
                 // uses DEFAULT_S3_BUCKET, so it cannot block saving. Save stays
                 // disabled until these are filled, matching the browser.
-                val configComplete = if (cfg.backend == "s3") {
-                    cfg.s3Endpoint.trim().isNotEmpty() &&
-                        cfg.s3AccessKey.trim().isNotEmpty() &&
-                        cfg.s3SecretKey.trim().isNotEmpty()
-                } else {
-                    cfg.serverUrl.trim().isNotEmpty()
-                }
+                fun isComplete(c: WebDavConfigDto): Boolean =
+                    if (c.backend == "s3") {
+                        c.s3Endpoint.trim().isNotEmpty() &&
+                            c.s3AccessKey.trim().isNotEmpty() &&
+                            c.s3SecretKey.trim().isNotEmpty()
+                    } else {
+                        c.serverUrl.trim().isNotEmpty()
+                    }
+
+                val configComplete = isComplete(cfg)
+                // Same predicate as Save: "Paused" used to mean "any field was
+                // filled", so a half-filled form showed as configured while Save
+                // stayed disabled.
+                val hasConfiguredBackend = isComplete(activeCfg)
                 val backendDetail = if (endpointHint.isNotEmpty()) "$backendName · $endpointHint" else backendName
                 val isPersistedEnabled = persisted?.enabled == true
                 val statusText = when {

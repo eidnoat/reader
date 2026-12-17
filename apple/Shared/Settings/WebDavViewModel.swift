@@ -41,18 +41,18 @@ final class WebDavViewModel: ObservableObject {
     /// Mirrors the browser settings page: Bucket is excluded because
     /// `reader_model::sync::effective_s3_bucket` falls back to "reader", and the
     /// WebDAV backend needs a server URL instead of an endpoint and keys.
-    var configComplete: Bool {
-        let isS3 = config.backend == "s3"
-        if isS3 {
-            return !isBlank(config.s3Endpoint)
-                && !isBlank(config.s3AccessKey)
-                && !isBlank(config.s3SecretKey)
-        }
-        return !isBlank(config.serverUrl)
-    }
+    var configComplete: Bool { Self.isComplete(config) }
 
-    private func isBlank(_ value: String?) -> Bool {
-        (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    /// The same test applied to an already-persisted configuration, so the status
+    /// line and the Save button can never disagree.
+    static func isComplete(_ cfg: WebDavConfigDto) -> Bool {
+        func filled(_ value: String?) -> Bool {
+            !(value ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        if cfg.backend == "s3" {
+            return filled(cfg.s3Endpoint) && filled(cfg.s3AccessKey) && filled(cfg.s3SecretKey)
+        }
+        return filled(cfg.serverUrl)
     }
 
     init() {

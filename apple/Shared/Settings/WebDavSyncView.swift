@@ -30,13 +30,14 @@ struct WebDavSyncView: View {
                     }
                     return activeCfg.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines)
                 }()
-                let hasConfiguredBackend: Bool = {
-                    if activeCfg.backend == "s3" {
-                        return !activeCfg.s3Endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            || !activeCfg.s3AccessKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    }
-                    return !activeCfg.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                }()
+                // Same predicate as Save (`configComplete`), applied to the
+                // persisted configuration. "Paused" used to mean "any field was
+                // filled", so a half-filled form showed as configured while Save
+                // stayed disabled -- the status and the button disagreed.
+                // Same predicate as Save, applied to the persisted configuration:
+                // "Paused" used to mean "any field was filled", so a half-filled
+                // form showed as configured while Save stayed disabled.
+                let hasConfiguredBackend = WebDavViewModel.isComplete(activeCfg)
                 let backendDetail = endpointHint.isEmpty ? backendName : "\(backendName) · \(endpointHint)"
                 let isPersistedEnabled = vm.persistedConfig?.enabled == true
                 let statusText: String = {
