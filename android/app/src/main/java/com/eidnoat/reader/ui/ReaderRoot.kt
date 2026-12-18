@@ -49,6 +49,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -327,6 +329,19 @@ fun ReaderRoot(
                 .background(surfaceBg)
                 .graphicsLayer {
                     translationX = -fullW * 0.22f * settingsP
+                }
+                // While a book is open the reader covers the screen, but the shelf stays mounted
+                // underneath to preserve its state. Any touch that the reader does not handle
+                // (header/footer margins, safe-area insets, loading state) must not fall through
+                // to the shelf and open/download another book.
+                .pointerInput(activeBook != null) {
+                    if (activeBook != null) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                            }
+                        }
+                    }
                 },
         ) {
             Scaffold(
@@ -340,6 +355,7 @@ fun ReaderRoot(
                     incomingUri = incomingUri,
                     onIncomingUriConsumed = onIncomingUriConsumed,
                     onOpenBook = { b, bounds ->
+                        if (activeBook != null || isTransitioningBook) return@LibraryScreen
                         if (b.hasLocalFile) {
                             openBookWithHero(b, bounds)
                         } else if (b.hasFileOnRemote && downloadingBook == null) {
